@@ -201,13 +201,30 @@ type ApplicationSourceHelm struct {
 	// releaseName is the Helm release name. Argo CD uses the Application's name without it.
 	ReleaseName string `json:"releaseName,omitempty"`
 
-	// Unmodelled retains other non-zero Helm fields, including valueFiles and parameters.
+	// parameters set single values by name, as `helm template --set` does. They take
+	// precedence over values.
+	Parameters []HelmParameter `json:"parameters,omitempty"`
+
+	// Unmodelled retains other non-zero Helm fields, such as valueFiles.
 	// See ApplicationSource.Unmodelled.
 	Unmodelled map[string]apiextensionsv1.JSON `json:"-"`
 }
 
+// HelmParameter is one Helm value set by name.
+type HelmParameter struct {
+	// name is the value's dotted path, such as global.ccluster.imageTag.
+	Name string `json:"name,omitempty"`
+
+	// value is the value as a string.
+	Value string `json:"value,omitempty"`
+
+	// forceString keeps the value a string, as --set-string does. Without it Helm reads
+	// a value such as 1234 or true as a number or a boolean.
+	ForceString bool `json:"forceString,omitempty"`
+}
+
 // helmKeys are the keys ApplicationSourceHelm models.
-var helmKeys = []string{"values", "releaseName"}
+var helmKeys = []string{"values", "releaseName", "parameters"}
 
 func (h *ApplicationSourceHelm) UnmarshalJSON(data []byte) error {
 	type plain ApplicationSourceHelm

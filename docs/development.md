@@ -198,13 +198,17 @@ only such image today. Operator binaries stay in `cmd/`.
 - The chart's `.helmignore` lists the subdirectory, so nothing in it reaches `.Files`
   or a chart archive.
 - The shared Dockerfile builds the image, and it is published with the operator images.
-  The chart's default tag is the root `VERSION`; see
-  [Build and release contracts](build-and-release.md).
-- Between releases, the chart's default image is the launcher at `VERSION`, while a dev
-  chart renders the catalog at its own commit. A change to the contract must keep the
-  chart working with that launcher until the next release. To try an unreleased
-  launcher, set the chart's image value (`sshInjectorImage` for `compute_deployment`) to
-  the `:<sha>` image `main.yml` pushed for that commit.
+- The chart takes the image's tag from `global.ccluster.imageTag`, which the cp operator
+  sets on every chart from `--catalog-image-tag`, and fails to render without it unless
+  the image is set in its values. A packaged cp chart sets the flag to the tag of the
+  images built with its catalog revision, so the chart and the image always come from
+  one commit. See [Build and release contracts](build-and-release.md).
+- `make deploy-cp` passes `CATALOG_IMAGE_TAG`, by default the last release in `VERSION`,
+  while `CATALOG_REVISION` defaults to `main`. A change to the contract must keep the
+  chart working with that launcher until the next release. To run a changed launcher on
+  kind, `make load-compute-ssh` and deploy with `CATALOG_IMAGE_TAG=<IMG_TAG>`; on another
+  cluster, use the `<sha12>` that `main.yml` pushed for a merged commit, or set the
+  chart's image value (`sshInjectorImage` for `compute_deployment`).
 
 ## Python generation
 
@@ -421,7 +425,8 @@ intentionally absent. The operator looks for Argo CD in its own namespace unless
 `make run-cp` has no namespace of its own and uses `ARGOCD_NAMESPACE`, or `argocd`. The operator must tolerate the Application CRD being absent at
 startup. Argo CD clones `CATALOG_REPO_URL` itself; a private fork of the catalog requires credentials,
 provided through `GITHUB_TOKEN` to `make deploy-cp`. Missing credentials surface as
-Application comparison errors. Use `CATALOG_REVISION` to select the catalog commit or tag.
+Application comparison errors. Use `CATALOG_REVISION` to select the catalog commit or tag,
+and `CATALOG_IMAGE_TAG` for the tag of the images its charts run.
 
 ### Infra-plane access
 

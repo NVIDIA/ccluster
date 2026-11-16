@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # The values make helm-lint-catalogs renders this chart with: the required ones only.
+# The image tag the cp operator sets is here for the Go tests that render the chart;
+# helm-lint-catalogs sets it for every chart.
+global:
+  ccluster:
+    imageTag: ci
 name: ci-compute
 deploymentId: ci-compute
 imageUrl: registry.example.com/ci/compute:1.0.0

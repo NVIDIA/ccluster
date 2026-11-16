@@ -480,6 +480,40 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Expect(decoded).To(HaveKey("keda"))
 		})
 
+		It("should pass the operator's image tag to every chart as a Helm parameter", func() {
+			reconciler.CatalogImageTag = "0123456"
+			want := []argocdv1alpha1.HelmParameter{
+				{Name: "global.ccluster.imageTag", Value: "0123456", ForceString: true},
+			}
+			createInfraPlane(planeA, true)
+			createInfraPlane(planeB, true)
+			createComponentSet(components())
+			settle()
+			// A comparison of the stored source, parameters included, has to complete
+			// the first component, or the second is never created.
+			release(firstComponent)
+
+			By("adding it to a component with no values")
+			Expect(getApplication(firstComponent).Spec.Source.Helm).To(Equal(
+				&argocdv1alpha1.ApplicationSourceHelm{ReleaseName: firstComponent, Parameters: want}))
+
+			By("adding it beside a component's values")
+			helm := getApplication(secondComponent).Spec.Source.Helm
+			Expect(helm.Values).NotTo(BeEmpty())
+			Expect(helm.Parameters).To(Equal(want))
+
+			By("leaving an Application that reads back unchanged alone")
+			version := getApplication(firstComponent).ResourceVersion
+			reconcileAndGet()
+			Expect(getApplication(firstComponent).ResourceVersion).To(Equal(version))
+
+			By("rewriting it when the tag changes")
+			reconciler.CatalogImageTag = "0.1.0"
+			reconcileAndGet()
+			Expect(getApplication(firstComponent).Spec.Source.Helm.Parameters).To(ConsistOf(
+				argocdv1alpha1.HelmParameter{Name: "global.ccluster.imageTag", Value: "0.1.0", ForceString: true}))
+		})
+
 		It("should leave the sync policy to Argo CD", func() {
 			createInfraPlane(planeA, true)
 			createInfraPlane(planeB, true)
