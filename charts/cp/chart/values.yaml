@@ -55,6 +55,13 @@ manager:
   ## merges. A released chart pins the revision to the release's vX.Y.Z tag, so an upgrade
   ## brings the matching catalog, unless --reuse-values keeps the previous release's.
   ##
+  ## CCLUSTER_CATALOG_IMAGE_TAG is the tag of the images built with that revision, which
+  ## the operator passes to every chart as global.ccluster.imageTag. A chart that runs one
+  ## of them, such as compute_deployment's ccluster-compute-ssh launcher, pulls it at this
+  ## tag. A released chart sets it to X.Y.Z and a development build to its commit hash;
+  ## unset, such a chart needs its image in its values. Change it together with the
+  ## revision.
+  ##
   ## CCLUSTER_ARGOCD_NAMESPACE is where the operator writes the Argo CD cluster Secret it
   ## clones from each CCLInfraPlane's clusterCredentialsRef, and the AppProject it
   ## creates for each namespace holding CCLInfraPlanes. (The Applications built from a

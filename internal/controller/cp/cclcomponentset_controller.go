@@ -93,6 +93,10 @@ type CCLComponentSetReconciler struct {
 	CatalogRepoURL  string
 	CatalogRevision string
 
+	// CatalogImageTag is passed to every chart as catalogs.ImageTagParameter. Empty
+	// passes nothing.
+	CatalogImageTag string
+
 	// Drift is the registry of charts' drift rules, written as Argo CD ignoreDifferences,
 	// normally driftregistry.Get(). Nil diffs every chart in full.
 	Drift *driftregistry.Registry

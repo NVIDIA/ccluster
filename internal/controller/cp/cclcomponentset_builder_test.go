@@ -703,7 +703,7 @@ func TestUnmodelledSourceFieldsAreVisible(t *testing.T) {
 	}{
 		{name: "a source field", patch: `{"chart":"keda"}`},
 		{name: "a helm field", patch: `{"helm":{"valueFiles":["values-prod.yaml"]}}`},
-		{name: "a helm parameter", patch: `{"helm":{"parameters":[{"name":"x","value":"y"}]}}`},
+		{name: "a helm file parameter", patch: `{"helm":{"fileParameters":[{"name":"x","path":"y"}]}}`},
 	}
 
 	for _, test := range tests {
@@ -816,7 +816,7 @@ func TestZeroValuedUnmodelledFieldsAreIgnored(t *testing.T) {
 func TestModelledSourceFieldsStayOutOfUnmodelled(t *testing.T) {
 	set := componentSetWith("a")
 	set.Spec.Components[0].Values = &apiextensionsv1.JSON{Raw: []byte(`{"replicaCount":3}`)}
-	desired := (&CCLComponentSetReconciler{}).applicationSpec(set, set.Spec.Components[0])
+	desired := (&CCLComponentSetReconciler{CatalogImageTag: "0.1.0"}).applicationSpec(set, set.Spec.Components[0])
 
 	roundTripped := decodeSource(t, desired.Source, `{}`)
 	if roundTripped.Unmodelled != nil {
@@ -895,6 +895,48 @@ func TestApplicationSpecOmitsValuesWhenAbsent(t *testing.T) {
 			})
 			if spec.Source.Helm.Values != "" {
 				t.Errorf("Source.Helm.Values = %q, want empty", spec.Source.Helm.Values)
+			}
+		})
+	}
+}
+
+// TestApplicationSpecPassesImageTag covers the contract with the charts: every chart gets
+// the operator's image tag as global.ccluster.imageTag, a string, with its values or
+// without any.
+func TestApplicationSpecPassesImageTag(t *testing.T) {
+	parameters := []argocdv1alpha1.HelmParameter{
+		{Name: "global.ccluster.imageTag", Value: "0123456", ForceString: true},
+	}
+	values := &apiextensionsv1.JSON{Raw: []byte(`{"replicaCount":3}`)}
+
+	tests := []struct {
+		name   string
+		tag    string
+		values *apiextensionsv1.JSON
+		want   *argocdv1alpha1.ApplicationSourceHelm
+	}{
+		{
+			name: "with values", tag: "0123456", values: values,
+			want: &argocdv1alpha1.ApplicationSourceHelm{Values: "replicaCount: 3\n", Parameters: parameters},
+		},
+		{
+			name: "without values", tag: "0123456",
+			want: &argocdv1alpha1.ApplicationSourceHelm{Parameters: parameters},
+		},
+		{
+			name: "no tag", values: values,
+			want: &argocdv1alpha1.ApplicationSourceHelm{Values: "replicaCount: 3\n"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reconciler := &CCLComponentSetReconciler{CatalogImageTag: test.tag}
+			set := componentSetWith("a")
+			set.Spec.Components[0].Values = test.values
+			spec := reconciler.applicationSpec(set, set.Spec.Components[0])
+			if !equality.Semantic.DeepEqual(spec.Source.Helm, test.want) {
+				t.Errorf("Source.Helm = %+v, want %+v", spec.Source.Helm, test.want)
 			}
 		})
 	}

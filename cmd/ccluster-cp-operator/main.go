@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
+	"github.com/NVIDIA/ccluster/catalogs"
 	argocdv1alpha1 "github.com/NVIDIA/ccluster/internal/api/argocd/v1alpha1"
 	externaldnsv1alpha1 "github.com/NVIDIA/ccluster/internal/api/externaldns/v1alpha1"
 	"github.com/NVIDIA/ccluster/internal/argocd/apiclient"
@@ -46,10 +48,12 @@ var argoCDNamespace string
 const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
 // catalogRepoURL and catalogRevision locate the chart catalog the generated
-// Applications deploy from. Set by flags, for the same reason as argoCDNamespace.
+// Applications deploy from, and catalogImageTag is the tag of the images built with that
+// revision. Set by flags, for the same reason as argoCDNamespace.
 var (
 	catalogRepoURL  string
 	catalogRevision string
+	catalogImageTag string
 )
 
 // The argocd-server Service the operator reads Application trees through, and the
@@ -74,6 +78,11 @@ var dnsEnabled bool
 // "<name>.<namespace>.<baseDomain>". Set by a required flag, for the same reason as
 // argoCDNamespace; validateBaseDomain rejects an invalid value before the manager starts.
 var baseDomain string
+
+// imageTagPattern is the OCI distribution grammar for a tag. A chart joins
+// --catalog-image-tag to a repository, so anything else renders an image reference that
+// cannot be pulled.
+var imageTagPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
 // maxBaseDomainLength leaves room in a 253-character domain for the "<name>.<namespace>."
 // in front of the base domain, each of them a DNS label of at most 63 characters.
@@ -125,6 +134,12 @@ func main() {
 		"The Git repository holding the chart catalog. Argo CD's repo-server must be able to clone it.")
 	flag.StringVar(&catalogRevision, "catalog-revision", "main",
 		"The revision of the catalog repository to deploy from: a branch, tag or commit SHA.")
+	flag.StringVar(&catalogImageTag, "catalog-image-tag", "",
+		"The tag of the images built with --catalog-revision, X.Y.Z for a release. Every "+
+			"chart gets it as the Helm value "+catalogs.ImageTagParameter+", and a chart that "+
+			"runs an image built in the catalog repository, such as compute_deployment, "+
+			"pulls that image at this tag. Empty sets nothing, and such a chart then needs "+
+			"its image set in its values.")
 	flag.StringVar(&argoCDServerService, "argocd-server-service", "argocd-server",
 		"argocd-server's Service in --argocd-namespace. The operator reads Application "+
 			"trees through it, over HTTPS without verifying its certificate.")
@@ -220,6 +235,7 @@ func setupControllers(mgr ctrl.Manager) error {
 		Scheme:          mgr.GetScheme(),
 		CatalogRepoURL:  catalogRepoURL,
 		CatalogRevision: catalogRevision,
+		CatalogImageTag: catalogImageTag,
 		Drift:           driftregistry.Get(),
 		ArgoCD:          argoCDServer,
 		Health:          healthFuncs,
@@ -244,6 +260,9 @@ func setupControllers(mgr ctrl.Manager) error {
 // validateFlags checks the operator's own flags before the manager starts.
 func validateFlags() error {
 	if err := validateBaseDomain(baseDomain); err != nil {
+		return err
+	}
+	if err := validateCatalogImageTag(catalogImageTag); err != nil {
 		return err
 	}
 	// controller-runtime treats anything below one as its default of one, so a typo
@@ -271,6 +290,15 @@ func validateBaseDomain(value string) error {
 	if len(value) > maxBaseDomainLength {
 		return fmt.Errorf("--base-domain %q is longer than %d characters, which leaves no room "+
 			"for <name>.<namespace>. in front of it", value, maxBaseDomainLength)
+	}
+	return nil
+}
+
+// validateCatalogImageTag checks the --catalog-image-tag value: empty, or an image tag.
+func validateCatalogImageTag(value string) error {
+	if value != "" && !imageTagPattern.MatchString(value) {
+		return fmt.Errorf("--catalog-image-tag %q is not an image tag: letters, digits, _, . "+
+			"and -, not starting with . or -, at most 128 characters", value)
 	}
 	return nil
 }
