@@ -60,7 +60,9 @@ while IFS= read -r chart; do
   [ -e "${values[0]}" ] || values=("")
   for v in "${values[@]}"; do
     label=$chart
-    args=(--namespace ccluster-ci)
+    # The image tag the cp operator passes to every chart, so a subchart whose schema
+    # rejects it fails here rather than in Argo CD.
+    args=(--namespace ccluster-ci --set-string global.ccluster.imageTag=ci)
     if [ -n "$v" ]; then
       label="$chart with ci/$(basename "$v")"
       args+=(--values "$v")

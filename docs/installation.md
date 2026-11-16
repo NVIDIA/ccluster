@@ -59,6 +59,9 @@ keeps the chart's others. A flag in `manager.args` takes precedence over its var
   repository at its own `vX.Y.Z` tag. Point them at a fork or branch to deploy your own
   charts. Argo CD clones the repository itself, so the revision must be pushed, and a
   private fork needs its credentials configured in Argo CD.
+- `CCLUSTER_CATALOG_IMAGE_TAG` is the tag of the images built with that revision, such as
+  the `ccluster-compute-ssh` launcher that `compute_deployment` runs. A released chart
+  sets it to `X.Y.Z`. Change it together with `CCLUSTER_CATALOG_REVISION`.
 - Upgrade with `helm upgrade --version <new version>` and the same `--set` flags and `-f`
   values files, such as the one for [DNS](#dns). The new chart brings its own operator
   image and catalog revision; `--reuse-values` would keep the previous release's, and with
@@ -394,7 +397,8 @@ helm install ccluster-cp oci://ghcr.io/nvidia/charts/ccluster-cp --version X.Y.Z
 pip install "ccluster-py==X.Y.Z.dev$(git rev-list --count <sha>)"
 ```
 
-The chart sets `CCLUSTER_CATALOG_REVISION` to the same `<sha12>`.
+The chart sets `CCLUSTER_CATALOG_REVISION` and `CCLUSTER_CATALOG_IMAGE_TAG` to the same
+`<sha12>`.
 
 `pip` ignores these pre-releases unless pinned exactly or given `--pre`. The CLI binaries
 are built only for releases. [Build and release contracts](build-and-release.md#artifact-versions-and-publishing)

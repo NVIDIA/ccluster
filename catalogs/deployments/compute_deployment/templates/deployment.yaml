@@ -80,7 +80,7 @@ spec:
       {{- end }}
       initContainers:
         - name: ssh-launcher-init
-          image: "{{ .Values.sshInjectorImage }}"
+          image: "{{ include "sshInjectorImage" . }}"
           command:
             - /compute-ssh
             - install

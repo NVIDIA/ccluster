@@ -83,6 +83,21 @@ func (r *CCLComponentSetReconciler) applicationSpec(
 		syncOptions = append(syncOptions, "RespectIgnoreDifferences=true")
 	}
 
+	helm := &argocdv1alpha1.ApplicationSourceHelm{
+		// The component's name, not the Application's: charts name their objects
+		// after the release, and the set's name only lengthens them (DESIGN.md).
+		ReleaseName: component.Name,
+		Values:      helmValues(component.Values),
+	}
+	if r.CatalogImageTag != "" {
+		// See DESIGN.md §4. ForceString because a commit hash can be all digits.
+		helm.Parameters = []argocdv1alpha1.HelmParameter{{
+			Name:        catalogs.ImageTagParameter,
+			Value:       r.CatalogImageTag,
+			ForceString: true,
+		}}
+	}
+
 	return argocdv1alpha1.ApplicationSpec{
 		// The namespace's project, which the CCLInfraPlane controller created before it
 		// reported the plane Available. It is what permits an Application in this
@@ -95,12 +110,7 @@ func (r *CCLComponentSetReconciler) applicationSpec(
 			// path, not chart: the catalog is a Git repository, and source.chart
 			// would make Argo CD look for a chart of that name in a Helm registry.
 			Path: component.Chart,
-			Helm: &argocdv1alpha1.ApplicationSourceHelm{
-				// The component's name, not the Application's: charts name their objects
-				// after the release, and the set's name only lengthens them (DESIGN.md).
-				ReleaseName: component.Name,
-				Values:      helmValues(component.Values),
-			},
+			Helm: helm,
 		},
 		Destination: argocdv1alpha1.ApplicationDestination{
 			// By name, not by server: the name is the one the CCLInfraPlane's mirrored

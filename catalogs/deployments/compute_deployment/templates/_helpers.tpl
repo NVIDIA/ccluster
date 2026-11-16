@@ -28,3 +28,18 @@ SPDX-License-Identifier: Apache-2.0
 - name: {{ . | quote }}
 {{- end }}
 {{- end -}}
+
+{{/* The compute-ssh launcher image: sshInjectorImage when set, otherwise the image built
+     from compute-ssh/ with the catalog revision, tagged global.ccluster.imageTag. The cp
+     operator sets that tag on every chart from its --catalog-image-tag. */}}
+{{- define "sshInjectorImage" -}}
+{{- if .Values.sshInjectorImage -}}
+{{- .Values.sshInjectorImage -}}
+{{- else -}}
+{{- $tag := dig "ccluster" "imageTag" "" (.Values.global | default dict) -}}
+{{- if not $tag -}}
+{{- fail "sshInjectorImage is unset and global.ccluster.imageTag is empty: run the chart through a cp operator with --catalog-image-tag, or set sshInjectorImage" -}}
+{{- end -}}
+{{- printf "ghcr.io/nvidia/ccluster-compute-ssh:%v" $tag -}}
+{{- end -}}
+{{- end -}}

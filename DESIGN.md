@@ -580,7 +580,11 @@ Each component is one Helm chart on one cluster:
   (`--catalog-repo-url`, `--catalog-revision`), not per-component fields, so every component
   of every `CCLComponentSet` deploys from one catalog at one revision. A chart edit is
   therefore invisible until it is *pushed* to that revision — Argo CD's repo-server clones
-  the repository itself.
+  the repository itself. The operator also passes every chart `--catalog-image-tag`, the
+  tag of the images built with that revision, as the Helm parameter
+  `global.ccluster.imageTag`, so a chart that runs such an image, like
+  `compute_deployment`'s launcher, pulls the one built with it. A parameter leaves the
+  user's values untouched, and Helm hands `global` to subcharts too.
 - **`infraPlaneRef` is same-namespace**, and the CCLInfraPlane must already be `Available`
   *for its current generation*, because the Application addresses its destination **by
   name** and that name only exists once the cluster Secret has been mirrored — and because
@@ -647,7 +651,8 @@ AppProject (`cclcomponentset_builder.go`):
 Project: <componentSet.Namespace>,
 Source: { RepoURL: <--catalog-repo-url>, TargetRevision: <--catalog-revision>,
           Path: component.Chart,
-          Helm: { ReleaseName: component.Name, Values: helmValues(component.Values) } },
+          Helm: { ReleaseName: component.Name, Values: helmValues(component.Values),
+                  Parameters: [global.ccluster.imageTag=<--catalog-image-tag>] } },
 Destination: { Name: "<componentSet.Namespace>-<component.InfraPlaneRef.Name>",
                Namespace: component.Namespace },
 SyncPolicy: { Automated: {Prune: true, SelfHeal: true},
@@ -1244,7 +1249,8 @@ runs one worker (§3).
   and wave labels cannot (§5).
 - **Global values.** The legacy catalog threaded a `Shared` object into every component and
   deep-merged computed per-cluster defaults under the user's values — AWS IRSA
-  environment, Istio CNI paths chosen by cloud provider. None of that is ported.
+  environment, Istio CNI paths chosen by cloud provider. None of that is ported; the only
+  value the operator adds is `global.ccluster.imageTag`, the same for every component.
 - **No rollout timeout.** A component that never converges blocks every release and update
   after it, and every removal, indefinitely.
 - **One catalog per operator.** `--catalog-repo-url` and `--catalog-revision` are global, so

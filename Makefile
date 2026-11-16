@@ -323,6 +323,10 @@ load-cp: docker-build-cp kind ## Load the ccluster-cp-operator image into KIND_C
 load-ip: docker-build-ip kind ## Load the ccluster-ip-operator image into KIND_CLUSTER_IP.
 	$(KIND) load docker-image $(IMG_IP) --name $(KIND_CLUSTER_IP)
 
+.PHONY: load-compute-ssh
+load-compute-ssh: docker-build-compute-ssh kind ## Load the compute-ssh launcher image into KIND_CLUSTER_IP; deploy-cp with CATALOG_IMAGE_TAG set to IMG_TAG to run it.
+	$(KIND) load docker-image $(IMG_COMPUTE_SSH) --name $(KIND_CLUSTER_IP)
+
 .PHONY: docker-push
 docker-push: docker-push-cp docker-push-ip ## Push both manager images.
 
@@ -524,6 +528,7 @@ deploy-cp: helm helm-deps-cp ## Deploy ccluster-cp-operator (and Argo CD) to the
 		$(if $(filter true,$(DNS)),--set-string external-dns.txtOwnerId=$(EXTERNAL_DNS_TXT_OWNER_ID)) \
 		--set-string manager.envOverrides.CCLUSTER_CATALOG_REPO_URL=$(CATALOG_REPO_URL) \
 		--set-string manager.envOverrides.CCLUSTER_CATALOG_REVISION=$(CATALOG_REVISION) \
+		--set-string manager.envOverrides.CCLUSTER_CATALOG_IMAGE_TAG=$(CATALOG_IMAGE_TAG) \
 		--set-string manager.envOverrides.CCLUSTER_BASE_DOMAIN=$(BASE_DOMAIN) \
 		$(if $(ARGOCD_NAMESPACE),--set-string manager.envOverrides.CCLUSTER_ARGOCD_NAMESPACE=$(ARGOCD_NAMESPACE)) \
 		$(ARGOCD_SERVER_OVERRIDE) \
@@ -607,6 +612,12 @@ BASE_DOMAIN ?= example.com
 # repo-server clones the repository itself, so the revision must be pushed.
 CATALOG_REPO_URL ?= https://github.com/NVIDIA/ccluster
 CATALOG_REVISION ?= main
+# The tag of the images built beside catalog charts, such as compute_deployment's
+# ccluster-compute-ssh, which the operator passes to every chart. The default is the last
+# release, VERSION, whose images exist and which changes only with a release, so deploying
+# a new commit does not re-sync every Application. To run a changed launcher, set it to
+# IMG_TAG after `make load-compute-ssh`, or to the <sha12> main.yml pushed.
+CATALOG_IMAGE_TAG ?= $(RELEASE_VERSION)
 # Argo CD clones the catalog anonymously unless told otherwise, which is all the public
 # catalog needs. A private fork is answered with "authentication required: Repository not
 # found": set GITHUB_TOKEN (a token with read access to CATALOG_REPO_URL; in GitHub Actions
@@ -746,8 +757,9 @@ helm-lint-catalogs: helm yq ## Lint and render every catalog chart, with its ci/
 #
 # A main-branch build is keyed by the commit: images are :<sha>, and the charts - which
 # need a semver version - are published as <next>-dev.<sha>, where <next> is the VERSION
-# file with the patch bumped (0.0.2-dev.28ecd0dbadf6 after v0.0.1), with the image tag
-# and CCLUSTER_CATALOG_REVISION inside them set to the same sha. The Python package is published
+# file with the patch bumped (0.0.2-dev.28ecd0dbadf6 after v0.0.1), with the image tag,
+# CCLUSTER_CATALOG_REVISION and CCLUSTER_CATALOG_IMAGE_TAG inside them set to the same
+# sha. The Python package is published
 # as <next>.dev<N>, N being the commit count (0.0.2.dev57): PEP 440 has no place for a
 # hash and PyPI refuses local versions. That is what .github/workflows/main.yml pushes for
 # every merge. The pre-release form keeps dev builds ordered between the release they
@@ -784,8 +796,8 @@ helm-package: helm-package-cp helm-package-ip ## Package both charts into $(DIST
 # Packaging works on a copy so charts/{cp,ip}/chart stay byte-identical to what
 # `make helm-generate` emits; CI fails on any diff there. The stamped values are the
 # image tag (the template is `repository:tag`, with no appVersion fallback) and, for cp,
-# CCLUSTER_CATALOG_REVISION, so a chart always pins the catalog to the commit or tag it
-# came from.
+# CCLUSTER_CATALOG_REVISION and CCLUSTER_CATALOG_IMAGE_TAG, so a chart always pins the
+# catalog, and the images built beside its charts, to the commit or tag it came from.
 # The copy also gets the project LICENSE and THIRD_PARTY_NOTICES.md, so every packaged
 # chart carries its license payload; the cp chart's notices cover its bundled argo-cd.
 CHART_LICENSE_FILES ?= LICENSE THIRD_PARTY_NOTICES.md
@@ -797,7 +809,7 @@ helm-package-cp: helm helm-deps-cp yq ## Package the cp chart as $(DIST_CHARTS)/
 	cp $(CHART_LICENSE_FILES) $(DIST_CHARTS)/ccluster-cp/
 	"$(YQ)" -i '.manager.image.repository = "$(REGISTRY)/ccluster-cp-operator" | .manager.image.tag = "$(CHART_IMAGE_TAG)"' \
 		$(DIST_CHARTS)/ccluster-cp/values.yaml
-	"$(YQ)" -i '.manager.envOverrides.CCLUSTER_CATALOG_REVISION = "$(CATALOG_REV)"' \
+	"$(YQ)" -i '.manager.envOverrides.CCLUSTER_CATALOG_REVISION = "$(CATALOG_REV)" | .manager.envOverrides.CCLUSTER_CATALOG_IMAGE_TAG = "$(CHART_IMAGE_TAG)"' \
 		$(DIST_CHARTS)/ccluster-cp/values.yaml
 	"$(HELM)" package $(DIST_CHARTS)/ccluster-cp --version $(CHART_VERSION) --app-version $(CHART_IMAGE_TAG) -d $(DIST_CHARTS)
 
