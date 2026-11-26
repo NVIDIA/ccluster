@@ -6,5 +6,5 @@
   `cert-manager.config.gatewayAPI.enabled` is on. The CRDs are found by name, so Gateway
   API CRDs installed by other means pass too; ones older than Gateway API v1.0, which serve
   no v1, do not. A plane on a catalog revision from before `gateway_api` now reports it
-  failing. The ip operator's ClusterRole now reads HTTPRoutes, of which it caches only
-  metadata.
+  failing. The ip operator's ClusterRole now lists HTTPRoutes, which the operator reads
+  from the API server, one object's metadata per pass, and never caches.

@@ -6,4 +6,5 @@
   operator verifies ESO like every other cluster_base component, whoever installed it:
   `Verified` stays False until ESO serves `external-secrets.io/v1` and its webhook has a
   ready endpoint. The ip operator's ClusterRole now reads ValidatingWebhookConfigurations
-  and ExternalSecrets.
+  and lists ExternalSecrets, which the operator reads from the API server, one object's
+  metadata per pass, and never caches.

@@ -323,12 +323,14 @@ func expectBaseComponentsFailing(g Gomega, message string) {
 // an empty message, such as a copy that lost its conditions, fails.
 //
 // This, not expectBaseComponentsFailing, proves the ip chart's ClusterRole lets the
-// manager read EndpointSlices, ClusterIssuers, KAI Configs, SchedulingShards and
+// manager read EndpointSlices, ClusterIssuers, KAI Configs and SchedulingShards, and list
 // HTTPRoutes: the Prometheus Verifier lists EndpointSlices only once the Service exists,
 // the final_stack and kai_scheduler Verifiers read ClusterIssuers, KAI Configs and
 // SchedulingShards only once their charts serve the kinds, and the gateway_api Verifier
-// lists HTTPRoutes only once their CRD exists. Without a permission the cached read times
-// out and the component stays in the message.
+// lists HTTPRoutes only once their CRD exists. Without a permission a cached read times
+// out and the uncached HTTPRoute List is Forbidden; either way the component stays in the
+// message. The ClusterRole grants HTTPRoutes list but not watch, so the HTTPRoute List
+// also proves the manager reads them uncached: a cached one could not sync.
 func expectBaseComponentsVerified(g Gomega, message string) {
 	g.Expect(message).NotTo(BeEmpty())
 	g.Expect(message).NotTo(ContainSubstring("catalogs/cluster_base/gateway_api"))
