@@ -230,16 +230,20 @@ check-go-version: ## Fail unless the Dockerfile's golang image matches the toolc
 
 # Runs in CI's order: the client first, because generate loads every package and a stale
 # client may not compile. Each $(MAKE) call finishes before the next, even under -j.
+# ui-build and ui-test run when npm is installed, unless hack/ui-unchanged.sh finds
+# nothing changed under ui/ or internal/server/ui/ on this branch; UI=1 runs them anyway.
+UI ?=
 .PHONY: pre-commit
 pre-commit: ## Run every local check before a commit: tidy, generators, lint fixes and tests. Commit what it regenerates.
 	go mod tidy
 	$(MAKE) client-generate
 	$(MAKE) helm-generate python-generate
-	@if command -v $(NPM) >/dev/null 2>&1; then $(MAKE) ui-build; \
-	else echo "$(NPM) not found: skipped ui-build and ui-test; CI runs them" >&2; fi
+	@if ! command -v $(NPM) >/dev/null 2>&1; then echo "$(NPM) not found: skipped ui-build and ui-test; CI runs them" >&2; \
+	elif [ "$(UI)" = 1 ] || ! hack/ui-unchanged.sh; then $(MAKE) ui-build; \
+	else echo "ui/ and internal/server/ui/ unchanged on this branch: skipped ui-build and ui-test; make pre-commit UI=1 runs them" >&2; fi
 	$(MAKE) lint-fix check-headers
 	$(MAKE) test helm-lint python-test
-	@if command -v $(NPM) >/dev/null 2>&1; then $(MAKE) ui-test; fi
+	@if command -v $(NPM) >/dev/null 2>&1 && { [ "$(UI)" = 1 ] || ! hack/ui-unchanged.sh; }; then $(MAKE) ui-test; fi
 	@git status --short
 
 ##@ Build
