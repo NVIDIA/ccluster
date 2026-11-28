@@ -14,48 +14,27 @@
 // GUI Icons embedded in it are CC-BY-4.0. The minifier drops comments, so the notices are
 // also written to src/generated/kui-notices.md, which vite.config.ts appends to the
 // build's THIRD_PARTY_LICENSES.md.
+//
+// Each file must match the sha256 that ../kui-styles.lock.json pins for it at the installed
+// Kaizen version, or the script fails before writing anything, so a file changed on the CDN
+// cannot reach the bundle unnoticed. With --update-lock (npm run update-styles-lock) it pins
+// the files the CDN serves instead. kui-styles.js does the work, so that tests can import it.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { argv } from "node:process";
+import { fetchKuiStyles } from "./kui-styles.js";
 
 const { version } = JSON.parse(
   await readFile(new URL("../node_modules/@nvidia/foundations-react-core/package.json", import.meta.url), "utf8"),
 );
-const cdn = `https://webassets.nvidia.com/kaizen-ui-foundations/${version}`;
-const files = ["base-external.css", "components.css"];
-
-const parts = await Promise.all(
-  files.map(async (file) => {
-    const response = await fetch(`${cdn}/${file}`);
-    if (!response.ok) {
-      throw new Error(`fetching ${cdn}/${file}: ${response.status} ${response.statusText}`);
-    }
-    const text = await response.text();
-    const css = text.replace(/@font-face\s*\{[^}]*url\(\s*["']?https?:[^}]*\}/g, "");
-    return { file, css: `/* --- ${file}, Kaizen UI Foundations ${version} --- */\n${css}`, notice: leadingNotice(text) };
-  }),
-);
-
-// The text of the comment the stylesheet starts with, without its comment markers, or "".
-function leadingNotice(css) {
-  const match = /^\s*\/\*([\s\S]*?)\*\//.exec(css);
-  if (!match) {
-    return "";
-  }
-  return match[1]
-    .split("\n")
-    .map((line) => line.replace(/^\s*\*+ ?/, "").trimEnd())
-    .join("\n")
-    .trim();
+const updateLock = argv.includes("--update-lock");
+await fetchKuiStyles({
+  version,
+  lockFile: new URL("../kui-styles.lock.json", import.meta.url),
+  outDir: new URL("../src/generated/", import.meta.url),
+  updateLock,
+});
+if (updateLock) {
+  console.log(`Pinned the Kaizen UI Foundations ${version} stylesheets in kui-styles.lock.json`);
 }
-
-const out = new URL("../src/generated/", import.meta.url);
-await mkdir(out, { recursive: true });
-await writeFile(new URL("kui.css", out), parts.map((part) => part.css).join("\n\n"));
-await writeFile(
-  new URL("kui-notices.md", out),
-  parts
-    .filter((part) => part.notice)
-    .map((part) => `### ${part.file}\n\n${part.notice}\n`)
-    .join("\n"),
-);
 console.log(`Wrote src/generated/kui.css from Kaizen UI Foundations ${version}`);
