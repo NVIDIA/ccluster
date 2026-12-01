@@ -80,7 +80,7 @@ Infra-plane clusters run no Argo CD of their own. The ip chart has no dependenci
 | `ccluster-ip-operator` | Runs in each infra-plane cluster. Runs every `catalogs/cluster_base` component's Verifier against the `CCLClusterConfig` singleton (§3a). Installs nothing. |
 | Argo CD | Control-plane cluster only. Does every install, upgrade and uninstall. |
 | external-dns | Control-plane cluster only, optional. Publishes the `DNSEndpoint`s the operator writes into the DNS zones the user created (§3). Infra planes run no external-dns: Ingress hosts resolve through each plane's wildcard records, and a `compute_deployment`'s SSH Service gets no DNS name until #221. |
-| `catalogs/` | The Helm chart catalog, in this Git repository. `catalogs/cluster_base/<component>` holds the 18 platform components, `catalogs/deployments/<chart>` the four tenant workload charts, `catalogs/resources/<chart>` the GPU quota queues and tenant volumes they use, and `catalogs/namespace_base` the tenant namespace baseline, each paired with a Go package describing that chart's values (§4). `catalogs/deployments/compute_deployment` also holds the source of the compute-ssh launcher image its pods run. |
+| `catalogs/` | The Helm chart catalog, in this Git repository. `catalogs/cluster_base/<component>` holds the 18 platform components, `catalogs/deployments/<chart>` the four tenant workload charts, `catalogs/resources/<chart>` the GPU quota queues and tenant volumes they use, and `catalogs/namespace_base` the tenant namespace baseline, each paired with a Go package describing that chart's values (§4). `catalogs/deployments/compute_deployment` also holds the source of the compute-ssh launcher image its pods run, and `catalogs/cluster_base/gateway_istio` the source of the bearer-authz image its Deployment runs. |
 | `charts/{cp,ip}/chart` | How the operators themselves are deployed. Unrelated to `catalogs/`. |
 
 The two operators are separate binaries from one Go module because they run in **different
@@ -1293,6 +1293,13 @@ runs one worker (§3).
   in one upgrade leaves the records behind: the operator deletes its `DNSEndpoint`s, but
   external-dns may be gone before it withdraws them. Turning `--dns-enabled` off first,
   and the chart's external-dns once the records are withdrawn, removes them.
+- **Per-port bearer tokens.** bearer-authz, the shared Gateway's ext_authz service in
+  `catalogs/cluster_base/gateway_istio`, takes a host's owner from ListenerSet listeners on
+  port 443 only. Counting other ports would let a tenant deny another tenant's host by
+  adding a listener for it on a free port. The HTTP check request does not carry the port a
+  request arrived on, so a host's token applies on every port: a request on another port,
+  which another namespace's listener may route to its own backend, is checked against the
+  port-443 owner's token. Owning a host per port needs that port in the check request.
 - **More health functions.** Every chart but `job_deployment`, `dynamo_deployment` and
   `compute_deployment` is judged by `catalogs.DefaultHealth` (§7). Not judged yet: an Argo
   Rollouts canary's phase, image pulls in progress, scale to zero, and a PVC of a

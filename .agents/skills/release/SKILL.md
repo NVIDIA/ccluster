@@ -125,14 +125,16 @@ The root `VERSION` file is the only committed version. Write the bare version to
 echo X.Y.Z > VERSION            # or X.Y.Z-rc.N
 sed -i.bak 's|^sshInjectorImage: ghcr.io/nvidia/ccluster-compute-ssh:.*|sshInjectorImage: ghcr.io/nvidia/ccluster-compute-ssh:X.Y.Z|' \
   catalogs/deployments/compute_deployment/values.yaml && rm catalogs/deployments/compute_deployment/values.yaml.bak
+sed -i.bak 's|^  image: ghcr.io/nvidia/ccluster-bearer-authz:.*|  image: ghcr.io/nvidia/ccluster-bearer-authz:X.Y.Z|' \
+  catalogs/cluster_base/gateway_istio/values.yaml && rm catalogs/cluster_base/gateway_istio/values.yaml.bak
 make check-version VERSION=X.Y.Z
-go test ./catalogs/deployments/compute_deployment/
-git status --short              # only CHANGELOG.md, VERSION, that values.yaml and deleted changelog.d/ fragments
+go test ./catalogs/deployments/compute_deployment/ ./catalogs/cluster_base/gateway_istio/
+git status --short              # only CHANGELOG.md, VERSION, those values.yaml and deleted changelog.d/ fragments
 ```
 
-The `compute_deployment` default launcher image is the one catalog value that names a
-release: catalogs are read from git, so the release workflow cannot stamp it. Its test
-fails when the tag and `VERSION` differ.
+The `compute_deployment` launcher image and the `gateway_istio` bearer-authz image are the
+catalog values that name a release: catalogs are read from git, so the release workflow
+cannot stamp them. Their tests fail when the tag and `VERSION` differ.
 
 Nothing else is bumped. `charts/*/chart/Chart.yaml` stays at `0.0.0-dev` and
 `python/pyproject.toml` at `0.0.0.dev0`; the release workflow stamps every artifact from
@@ -221,6 +223,7 @@ tag triggers nothing, and the single `gh release create` is the whole step. Neve
 docker buildx imagetools inspect ghcr.io/nvidia/ccluster-cp-operator:X.Y.Z
 docker buildx imagetools inspect ghcr.io/nvidia/ccluster-ip-operator:X.Y.Z
 docker buildx imagetools inspect ghcr.io/nvidia/ccluster-compute-ssh:X.Y.Z
+docker buildx imagetools inspect ghcr.io/nvidia/ccluster-bearer-authz:X.Y.Z
 helm show chart oci://ghcr.io/nvidia/charts/ccluster-cp --version X.Y.Z
 helm show chart oci://ghcr.io/nvidia/charts/ccluster-ip --version X.Y.Z
 pip index versions ccluster-py
@@ -247,6 +250,7 @@ Before Phase 1, confirm with the user that the one-time setup exists, because th
 workflow cannot create it: a PyPI *pending publisher* for `ccluster-py` pointing at this
 repository, workflow `release.yml`, environment `pypi`; and the GHCR packages
 (`ccluster-cp-operator`, `ccluster-ip-operator`, `ccluster-compute-ssh`,
-`charts/ccluster-cp`, `charts/ccluster-ip`) set to public if anonymous pulls are
-expected. `ccluster-compute-ssh` must be public for `compute_deployment`'s default
-launcher image to pull on any cluster.
+`ccluster-bearer-authz`, `charts/ccluster-cp`, `charts/ccluster-ip`) set to public if
+anonymous pulls are expected. `ccluster-compute-ssh` and `ccluster-bearer-authz` must be
+public for `compute_deployment`'s launcher image and `gateway_istio`'s bearer-authz image
+to pull on any cluster.
