@@ -74,8 +74,10 @@ const OperatorLease = "operator.keda.sh"
 // CustomResourceDefinition ScaledObjectCRD exists, so Argo CD can apply them, an operator
 // holds OperatorLease and has renewed it lately, so the ScaledObjects become HPAs, and
 // the APIService APIService is Available, so those HPAs can read their metrics.
-// Available means the server behind the APIService answers, and only one server can
-// back it; the CRD is what makes it KEDA's.
+// Available means the server behind the APIService answers. It does not check which
+// server that is: another external metrics adapter could back the APIService instead
+// of KEDA's metrics server, but in a cluster_base install it would have to replace the
+// APIService the chart renders, which Argo CD reports and reverts.
 //
 // The Lease matters because the metrics server stays Available while the operator is
 // down, and then no ScaledObject gets an HPA and metric reads, which the metrics server
