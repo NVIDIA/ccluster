@@ -157,7 +157,9 @@ metadata:
   name: bearer-authz
   namespace: gateway-system
 spec:
-  minAvailable: 1
+  # One at a time, whatever the HPA's count. minAvailable: 1 would let a drain under load
+  # evict all replicas but one, which then times out the gateway's checks.
+  maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: bearer-authz
