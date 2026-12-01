@@ -5,7 +5,28 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class BearerAuthz(BaseModel):
+    """
+    BearerAuthz configures bearer-authz, the ext_authz service that checks bearer tokens
+    at the Gateway. The chart's AuthorizationPolicy sends it every request but ACME
+    HTTP-01 challenges, and a request passes only with the token that a Secret in the
+    namespace serving its host on port 443 sets; see bearer-authz/ in this chart.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    image: str | None = None
+    """
+    Image is the bearer-authz image. It must provide /bearer-authz. The chart ships
+    ghcr.io/nvidia/ccluster-bearer-authz at this repository's VERSION.
+    """
 
 
 class Values(BaseModel):
@@ -17,6 +38,7 @@ class Values(BaseModel):
         extra="allow",
         populate_by_name=True,
     )
+    bearer_authz: Annotated[BearerAuthz | None, Field(alias="bearerAuthz")] = None
 
 
 # CHART is the chart directory, relative to the root of the catalog repository.
