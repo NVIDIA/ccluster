@@ -48,7 +48,8 @@ const (
 	// The name again as a label, because a label can be selected on and an annotation
 	// cannot: listing a CCLComponentSet's Applications is how the operator knows what it
 	// has already released. The namespace needs no label - it is the Application's own.
-	// This is why a CCLComponentSet's name is capped at a label value's 63 characters.
+	// The CRD caps the name at 25 characters, within a label value's 63; DESIGN.md §4
+	// says why 25.
 	labelComponentSetName = "ccluster.nvidia.com/componentset-name"
 
 	// labelWave carries a component's 1-based position in the rollout, so

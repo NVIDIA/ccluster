@@ -649,7 +649,7 @@ func TestRolloutStatus(t *testing.T) {
 
 // TestApplicationNameCollidesAcrossComponentSets is a regression guard, not a test of
 // string concatenation. applicationName does no escaping, and neither the DNS-1123
-// pattern on component names nor the 63-character CEL rule on the CCLComponentSet name
+// pattern on component names nor the 25-character caps on both names
 // prevents two different componentSets mapping onto one Application. The only thing that
 // stops the second one clobbering the first is the ownedBy check in
 // createOrPatchApplication, which reports errApplicationConflict. If this test is ever

@@ -1,8 +1,9 @@
 ### Fixed
-- The API server rejects a `CCLComponentSet` whose Argo CD Application name,
-  `<CCLComponentSet name>-<component name>`, is longer than 53 characters. Argo CD uses
-  that name as the Helm release name, which Helm caps at 53, so such a component used to
-  be accepted and then never sync. The error gives the maximum component name length for
-  the `CCLComponentSet`'s name, or, for a name of 52 characters or more, says the name must
-  be at most 51. A `CCLComponentSet` created before this rule keeps its components, can
-  still be updated and deleted, and is refused only a new component that is too long.
+- **Breaking:** A `CCLComponentSet` name and each of its component names must be at most
+  25 characters. Argo CD uses `<CCLComponentSet name>-<component name>` as the Helm
+  release name, which Helm caps at 53, so a longer pair used to be accepted and then never
+  sync. Delete a `CCLComponentSet` whose name is longer before upgrading: the API server
+  then refuses every write to it, including the operator's removal of its finalizer. A
+  stored `CCLComponentSet` with a longer component name keeps working, but any change to
+  its components is refused until that component is renamed; a rename tears down its
+  Application and creates a new one.

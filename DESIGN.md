@@ -629,21 +629,22 @@ bought API-server rejection at the cost of putting every chart's schema into the
 changing one becomes a schema migration. Given §6's experience with a 600KB CRD, that trade
 was not worth making yet.
 
-CEL validation enforces unique component names and at most 50 components.
+CEL validation enforces unique component names and at most 50 components. It also caps
+`metadata.name` at 25 characters, and the schema caps each component name at 25:
 
-It also caps each Application name, `{componentSet}-{component}`, at 53 characters. The
-builder sets no `releaseName`, so Argo CD uses that name as the Helm release name, and Helm
-rejects a longer one: Argo CD reports `ComparisonError` and the `CCLComponentSet` never
-becomes healthy. A set has at least one component, so the cap also keeps `metadata.name`
-at most 51 characters, within the 63 of a label value; the name is a label on the generated
-Applications. A root rule runs on every write, including the operator's finalizer and
-status patches, so a rule that judged every component would leave a `CCLComponentSet`
-created before it unable to drop its finalizer. Create therefore checks every component,
-and update only the component names the old object does not have; an Application name
-depends on nothing else, and `metadata.name` is immutable. These are two rules because a
-single one under `optionalOldSelf` would read `oldSelf.value()`, which loses the schema's
-`maxItems`, and its estimated CEL cost exceeds the budget. The message formats its number
-with `format()` because `string()` of an int has no size bound either.
+- The builder sets no `releaseName`, so Argo CD uses the Application name,
+  `{componentSet}-{component}`, as the Helm release name.
+- Helm rejects a release name longer than 53 characters. Argo CD then reports
+  `ComparisonError`, and the `CCLComponentSet` never becomes healthy.
+- 25 + 1 + 25 is 51, so every Application name fits. A set name of 25 also fits the 63
+  characters of a label value; the generated Applications carry it as a label.
+- Either cap can grow while the two add up to at most 52.
+- Lowering a cap hits objects already stored. The set name rule sits at the root, and
+  every write changes the root, so it is not ratcheted: a set with a longer name refuses
+  every write, the operator's status and finalizer writes included. A longer component
+  name passes status and finalizer writes, because `maxLength` is ratcheted while
+  `components` is unchanged. `components` is an atomic list, so any edit to it is
+  refused until that component is renamed.
 
 Ordering is **positional** rather than a `dependsOn` graph because nothing yet needs to
 express one. If that changes, the existing list order remains a valid topological order, so

@@ -49,11 +49,11 @@ type ComponentEntry struct {
 type ComponentSpec struct {
 	// name identifies the component within this CCLComponentSet. It is templated into
 	// the generated Argo CD Application's name, so it has to be DNS-1123. That name,
-	// <CCLComponentSet name>-<name>, is also the Helm release name, so it must be at
-	// most 53 characters.
+	// <CCLComponentSet name>-<name>, is also the Helm release name, which Helm caps at
+	// 53 characters, so this name and the CCLComponentSet's are capped at 25 each.
 	// +required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:MaxLength=25
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	Name string `json:"name"`
 
@@ -281,18 +281,13 @@ type ComponentSyncStatus struct {
 	Removal ComponentRemoval `json:"removal,omitempty"`
 }
 
-// The two rules below cap each Application name, the Helm release name, at 53 characters,
-// which also keeps the CCLComponentSet name short enough to be a label value. DESIGN.md §4
-// says why update checks only new component names, and why two rules.
-
 // +genclient
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Applied",type=string,JSONPath=`.status.conditions[?(@.type=="ComponentsApplied")].status`
 // +kubebuilder:printcolumn:name="Progress",type=string,JSONPath=`.status.conditions[?(@.type=="Progressing")].reason`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:validation:XValidation:rule="oldSelf.hasValue() || self.spec.components.all(c, self.metadata.name.size() + 1 + c.name.size() <= 53)",optionalOldSelf=true,fieldPath=".spec.components",message="each Argo CD Application name, <CCLComponentSet name>-<component name>, is a Helm release name and must be at most 53 characters",messageExpression="self.metadata.name.size() < 52 ? 'each Argo CD Application name, <CCLComponentSet name>-<component name>, is a Helm release name and must be at most 53 characters; the maximum component name length for this CCLComponentSet is %d'.format([52 - self.metadata.name.size()]) : 'each Argo CD Application name, <CCLComponentSet name>-<component name>, is a Helm release name and must be at most 53 characters; the CCLComponentSet name must be at most 51 characters'"
-// +kubebuilder:validation:XValidation:rule="self.spec.components.all(c, self.metadata.name.size() + 1 + c.name.size() <= 53 || oldSelf.spec.components.exists(o, o.name == c.name))",fieldPath=".spec.components",message="each Argo CD Application name, <CCLComponentSet name>-<component name>, is a Helm release name and must be at most 53 characters",messageExpression="self.metadata.name.size() < 52 ? 'each Argo CD Application name, <CCLComponentSet name>-<component name>, is a Helm release name and must be at most 53 characters; the maximum component name length for this CCLComponentSet is %d'.format([52 - self.metadata.name.size()]) : 'each Argo CD Application name, <CCLComponentSet name>-<component name>, is a Helm release name and must be at most 53 characters; the CCLComponentSet name must be at most 51 characters'"
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 25",message="name must be at most 25 characters, because <name>-<component name> is a Helm release name, which Helm caps at 53"
 
 // CCLComponentSet is the Schema for the cclcomponentsets API.
 //

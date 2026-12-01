@@ -17,8 +17,8 @@ import (
 type ComponentSpecApplyConfiguration struct {
 	// name identifies the component within this CCLComponentSet. It is templated into
 	// the generated Argo CD Application's name, so it has to be DNS-1123. That name,
-	// <CCLComponentSet name>-<name>, is also the Helm release name, so it must be at
-	// most 53 characters.
+	// <CCLComponentSet name>-<name>, is also the Helm release name, which Helm caps at
+	// 53 characters, so this name and the CCLComponentSet's are capped at 25 each.
 	Name *string `json:"name,omitempty"`
 	// infraPlaneRef names the CCLInfraPlane this component is deployed to. It must be
 	// in the same namespace as this CCLComponentSet, and must already be Available -

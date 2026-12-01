@@ -1293,7 +1293,7 @@ type: kubernetes.io/service-account-token
 			// existed, not that a rollout worked.
 			for _, t := range targets() {
 				It("should roll out a real catalog component under real Argo CD on the "+t.name+" infra plane", func() {
-					componentSetName := "e2e-real-rollout-" + t.name
+					componentSetName := "e2e-rollout-" + t.name
 					planeName := "e2e-real-rollout-plane-" + t.name
 					applicationName := componentSetName + "-argo-rollouts"
 
@@ -1412,7 +1412,7 @@ type: kubernetes.io/service-account-token
 			// target's node.
 			for _, t := range targets() {
 				It("should release components in order and tear them down in reverse on the "+t.name+" infra plane", func() {
-					componentSetName := "e2e-ordered-release-" + t.name
+					componentSetName := "e2e-ordered-" + t.name
 					planeName := "e2e-ordered-release-plane-" + t.name
 					rolloutsApp := componentSetName + "-argo-rollouts"
 					kedaApp := componentSetName + "-keda"
