@@ -64,19 +64,33 @@ const ScaledObjectCRD = "scaledobjects.keda.sh"
 // for ScaledObjects read.
 const APIService = "v1beta1.external.metrics.k8s.io"
 
+// OperatorLease is the coordination.k8s.io Lease KEDA's operator holds while it leads.
+// The name is a constant in its source (cmd/operator/main.go), whatever the release,
+// and the operator creates it in its own namespace. Leader election is off by default in
+// the binary, but the chart always starts the operator with --leader-elect.
+const OperatorLease = "operator.keda.sh"
+
 // Verify checks that the ScaledObjects the catalog's deployments render can scale: the
-// CustomResourceDefinition ScaledObjectCRD exists, so Argo CD can apply them, and the
-// APIService APIService is Available, so the HPAs KEDA creates from them can read their
-// metrics. Available means the server behind the APIService answers, and only one
-// server can back it; the CRD is what makes it KEDA's.
+// CustomResourceDefinition ScaledObjectCRD exists, so Argo CD can apply them, an operator
+// holds OperatorLease and has renewed it lately, so the ScaledObjects become HPAs, and
+// the APIService APIService is Available, so those HPAs can read their metrics.
+// Available means the server behind the APIService answers, and only one server can
+// back it; the CRD is what makes it KEDA's.
 //
-// It checks KEDA's APIs, not this chart's objects, so a KEDA installed by other means
-// passes too. It does not check KEDA's operator, which turns ScaledObjects into HPAs and
-// has no API of its own, nor its admission webhook, which the chart registers with
+// The Lease matters because the metrics server stays Available while the operator is
+// down, and then no ScaledObject gets an HPA and metric reads, which the metrics server
+// forwards to the operator, fail.
+//
+// It checks KEDA's APIs and its operator's Lease, not this chart's objects, so a KEDA
+// installed by other means passes too, provided its operator runs with leader election.
+// It does not check KEDA's admission webhook, which the chart registers with
 // failurePolicy Ignore. Nothing here depends on the cluster's domain, so the
 // CCLClusterConfig spec is not consulted.
 func Verify(ctx context.Context, r client.Reader, _ cclusternvidiacomv1alpha1.CCLClusterConfigSpec) error {
 	if err := catalogs.VerifyCRDExists(ctx, r, ScaledObjectCRD); err != nil {
+		return err
+	}
+	if err := catalogs.VerifyLeaseRenewed(ctx, r, OperatorLease); err != nil {
 		return err
 	}
 	return catalogs.VerifyAPIServiceAvailable(ctx, r, APIService)

@@ -211,9 +211,10 @@ func uninstallClusterBaseChart(c utils.Cluster, release, namespace string) {
 // Lease, metrics_server, for the resource metrics API, kube_prometheus_stack, for the
 // Prometheus Service the catalog's consumers address, kai_scheduler, for the KAI
 // Config its hook Job applies and the components the KAI operator deploys from it and
-// from the chart's default SchedulingShard, and keda, for the ScaledObject CRD and the
-// external metrics API. For final_stack it applies a self-signed stand-in for the
-// acme-ca ClusterIssuer, which final_stack's own would register with Let's Encrypt.
+// from the chart's default SchedulingShard, and keda, for the ScaledObject CRD, its
+// operator's Lease and the external metrics API. For final_stack it applies a
+// self-signed stand-in for the acme-ca ClusterIssuer, which final_stack's own would
+// register with Let's Encrypt.
 func installClusterBase(c utils.Cluster) {
 	GinkgoHelper()
 
