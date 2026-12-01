@@ -31,10 +31,13 @@
 - **Breaking:** Without the nginx Ingress, the edge no longer rejects request bodies over
   15 MiB, no longer closes a connection after 900 seconds without upstream data (Istio
   sets no route timeout), and sends no `Strict-Transport-Security` header.
-- **Breaking:** `endpointBearerToken` is stored in a Secret `<name>-bearer-token`,
-  labelled `ccluster.nvidia.com/bearer-token: "true"` and annotated
-  `ccluster.nvidia.com/host` with the deployment's host, for the Gateway's authorization
-  service to enforce. No other object carries the token.
+- **Breaking:** `inference_deployment` and `dynamo_deployment` require
+  `endpointBearerToken`: `Validate` rejects a deployment without one, or with a space,
+  tab, CR or LF in it, and the chart fails to render, since the Gateway's authorization
+  service denies every request to a host without one. The token is stored in a Secret `<name>-bearer-token`, labelled
+  `ccluster.nvidia.com/bearer-token: "true"` and annotated `ccluster.nvidia.com/host` with
+  the deployment's host, for that service to enforce. No other object carries the token.
+  The quickstarts generate a token and send it.
 - **Breaking:** The Service the HTTPRoute targets declares `backendProtocol` as its
   `appProtocol`, `http` or `grpc`; Istio cannot route gRPC without it.
   `inference_deployment` drops its `<name>-istio-friendly` ExternalName Service.

@@ -109,20 +109,14 @@ func TestGatewayRoute(t *testing.T) {
 }
 
 // TestBearerTokenSecret checks the Secret the Gateway's authorization service reads:
-// rendered only with a token, labelled and annotated with the host, holding the token
-// without the "Bearer " prefix, and the only object that carries the token.
+// labelled and annotated with the host, holding the token without the "Bearer " prefix,
+// and the only object that carries the token.
 func TestBearerTokenSecret(t *testing.T) {
 	const token = "s3cret-Token"
 	helm := helmBinary(t)
 	for _, tt := range edgeCharts {
 		t.Run(tt.chart, func(t *testing.T) {
 			defaults := filepath.Join(tt.chart, "ci", "default-values.yaml")
-			for _, obj := range renderChart(t, helm, tt.chart, defaults) {
-				if isBearerTokenSecret(obj) {
-					t.Errorf("without endpointBearerToken, rendered Secret %v", get(obj, "metadata", "name"))
-				}
-			}
-
 			objects := renderChart(t, helm, tt.chart, defaults, writeValues(t, "endpointBearerToken: "+token))
 			secret := find(t, objects, "Secret", tt.name+"-bearer-token")
 			if !isBearerTokenSecret(secret) {
@@ -143,6 +137,28 @@ func TestBearerTokenSecret(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestBearerTokenRequired: the Gateway's authorization service denies every request to a
+// host without a valid token, so a chart without one must not render a deployment no
+// request can reach. Values.Validate rejects it too, but the Python SDK does not run it.
+func TestBearerTokenRequired(t *testing.T) {
+	helm := helmBinary(t)
+	for _, tt := range edgeCharts {
+		defaults := filepath.Join(tt.chart, "ci", "default-values.yaml")
+		for _, c := range []struct{ name, values, wantErr string }{
+			{name: "unset", values: "endpointBearerToken: null", wantErr: "endpointBearerToken is required"},
+			{name: "empty", values: `endpointBearerToken: ""`, wantErr: "endpointBearerToken is required"},
+			{name: "newline", values: `endpointBearerToken: "s3cret\n"`, wantErr: "may not contain"},
+		} {
+			t.Run(tt.chart+"/"+c.name, func(t *testing.T) {
+				_, err := helmTemplate(t, helm, tt.chart, defaults, writeValues(t, c.values))
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Errorf("helm template error = %v, want one containing %q", err, c.wantErr)
+				}
+			})
+		}
 	}
 }
 

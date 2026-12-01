@@ -6,6 +6,7 @@ name: ci-dynamo
 deploymentId: ci-dynamo
 imageUrl: registry.example.com/ci/dynamo:1.0.0
 domain: ci.example.com
+endpointBearerToken: ci-token
 model: ci/model
 workerPool:
   resources:

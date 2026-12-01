@@ -32,9 +32,11 @@ type Endpoint struct {
 	// to render with one, rather than serve the deployment without the check.
 	EndpointCertificateAuthority *string `json:"endpointCertificateAuthority,omitempty"`
 
-	// EndpointBearerToken, when set, is stored in the Secret <name>-bearer-token, from
-	// which the Gateway's authorization service rejects requests to the host whose
-	// Authorization header is not "Bearer <token>". Unset, the host needs no token.
+	// EndpointBearerToken is stored in the Secret <name>-bearer-token, from which the
+	// Gateway's authorization service rejects requests to the host whose Authorization
+	// header is not "Bearer <token>". Required, without a space, tab, CR or LF: the
+	// authorization service denies every request to a host without a valid token, so
+	// Validate rejects a missing or malformed one and the chart fails to render with it.
 	EndpointBearerToken *string `json:"endpointBearerToken,omitempty"`
 
 	// GatewayImplementation is the Gateway API implementation behind the cluster's
@@ -45,12 +47,21 @@ type Endpoint struct {
 	GatewayImplementation *GatewayImplementation `json:"gatewayImplementation,omitempty" jsonschema:"title=GatewayImplementation,enum=istio"`
 }
 
-// Validate reports a missing domain, a certificate authority the Gateway cannot check
+// Validate reports a missing domain or bearer token, a token with whitespace, which the
+// authorization service never accepts, a certificate authority the Gateway cannot check
 // clients against, and an implementation the edge library has no templates for.
 func (e Endpoint) Validate() error {
+	token := ""
+	if e.EndpointBearerToken != nil {
+		token = *e.EndpointBearerToken
+	}
 	errs := []error{
-		MissingError(Missing(Field{"domain", e.Domain})),
+		MissingError(Missing(Field{"domain", e.Domain}, Field{"endpointBearerToken", token})),
 		e.GatewayImplementation.Validate(),
+	}
+	if strings.ContainsAny(token, " \t\r\n") {
+		errs = append(errs, fmt.Errorf("%w: endpointBearerToken may not contain a space, tab, CR or LF",
+			ErrInvalidValue))
 	}
 	if e.EndpointCertificateAuthority != nil && strings.TrimSpace(*e.EndpointCertificateAuthority) != "" {
 		errs = append(errs, fmt.Errorf("%w: endpointCertificateAuthority; client certificates are not supported, "+

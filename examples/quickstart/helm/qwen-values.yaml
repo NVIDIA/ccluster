@@ -5,7 +5,8 @@
 #
 #   helm install qwen ./componentset -n team-a -f qwen-values.yaml \
 #     --set infraPlane=edge-1 \
-#     --set domain=$(kubectl get cclinfraplane edge-1 -n team-a -o jsonpath='{.status.domain}')
+#     --set domain=$(kubectl get cclinfraplane edge-1 -n team-a -o jsonpath='{.status.domain}') \
+#     --set endpointBearerToken=$(openssl rand -hex 32)
 components:
   - name: qwen
     chart: catalogs/deployments/inference_deployment
@@ -26,6 +27,7 @@ components:
       containerPort: 8080
       healthcheck: /health
       domain: '{{ required "set domain" .Values.domain }}'
+      endpointBearerToken: '{{ required "set endpointBearerToken" .Values.endpointBearerToken }}'
       resources:
         limits: {cpu: "2", memory: 2Gi}
         requests: {cpu: "200m", memory: 2Gi}
