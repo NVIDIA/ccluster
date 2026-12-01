@@ -666,6 +666,11 @@ IP_CRDS := $(patsubst %.yaml,%,$(notdir $(wildcard $(CHART_IP)/templates/crd/*.c
 .PHONY: helm-adopt-crds-cp
 helm-adopt-crds-cp: ## Hand CRDs installed by `make install` (or the old kustomize deploy-cp) over to the cp Helm release. Only the cp chart's CRDs are adopted; non-destructive, existing CRs are preserved.
 	@ship="$(CP_CRDS)"; \
+	if [ -z "$$ship" ]; then \
+		echo "error: no cp chart CRDs found under $(CHART_CP)/templates/crd." >&2; \
+		echo "       Expected one <metadata.name>.yaml per CRD; refusing to adopt nothing." >&2; \
+		exit 1; \
+	fi; \
 	unowned="$$("$(KUBECTL)" get crd -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null | sed 's#^customresourcedefinition\.apiextensions\.k8s\.io/##' | grep -E 'ccluster\.nvidia\.com$$' || true)"; \
 	names=""; \
 	for crd in $$unowned; do case " $$ship " in *" $$crd "*) names="$$names $$crd";; esac; done; \
@@ -679,6 +684,11 @@ helm-adopt-crds-cp: ## Hand CRDs installed by `make install` (or the old kustomi
 .PHONY: helm-adopt-crds-ip
 helm-adopt-crds-ip: ## Hand CRDs installed by `make install` over to the ip Helm release. Only the ip chart's CRDs are adopted; non-destructive, existing CRs are preserved.
 	@ship="$(IP_CRDS)"; \
+	if [ -z "$$ship" ]; then \
+		echo "error: no ip chart CRDs found under $(CHART_IP)/templates/crd." >&2; \
+		echo "       Expected one <metadata.name>.yaml per CRD; refusing to adopt nothing." >&2; \
+		exit 1; \
+	fi; \
 	unowned="$$("$(KUBECTL)" get crd -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null | sed 's#^customresourcedefinition\.apiextensions\.k8s\.io/##' | grep -E 'ccluster\.nvidia\.com$$' || true)"; \
 	names=""; \
 	for crd in $$unowned; do case " $$ship " in *" $$crd "*) names="$$names $$crd";; esac; done; \

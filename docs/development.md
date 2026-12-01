@@ -398,6 +398,9 @@ Helm refuses existing CRDs without its ownership labels and annotations. To adop
 without deleting CRs, run `make helm-adopt-crds-cp`, then deploy. `make install` is for
 the host-manager loop with `make run-cp`, where no chart is installed.
 
+`make deploy-ip` has the same requirement: if `make install` has already applied the CRDs
+to the infra-plane cluster, run `make helm-adopt-crds-ip` there first, then deploy.
+
 `make install` applies every CRD in `config/crd`, which includes `CCLClusterConfig` even
 though only the ip chart ships it. Each adoption target therefore hands over only the CRDs
 its own chart ships: `make helm-adopt-crds-cp` adopts the cp chart's `CCLComponentSet` and
