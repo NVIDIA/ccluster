@@ -443,24 +443,30 @@ external-dns nothing publishes it (`DNSReady=False/DNSEndpointCRDMissing`). To p
 
    ```yaml
    # dns-values.yaml
-   # txtOwnerId is unique per control plane: with policy sync, two external-dns sharing
-   # one treat each other's records as their own and delete them.
+   # provider, zones and credentials only when using make deploy-cp DNS=true: make always
+   # sets txtOwnerId via --set-string (see step 3).
    external-dns:
      provider:
        name: aws
      domainFilters:
        - planes.example.com
-     txtOwnerId: ccluster-cp-<cluster>
      serviceAccount:
        annotations:
          eks.amazonaws.com/role-arn: arn:aws:iam::<account>:role/<external-dns role>
    ```
 
-3. Deploy with external-dns, which `DNS=true` turns on (`external-dns.enabled=true`;
-   `EXTERNAL_DNS_TXT_OWNER_ID`, default `ccluster-cp`, sets its TXT owner ID):
+3. Deploy with external-dns, which `DNS=true` turns on (`external-dns.enabled=true`). With
+   `DNS=true`, `make deploy-cp` always passes
+   `--set-string external-dns.txtOwnerId=$(EXTERNAL_DNS_TXT_OWNER_ID)`, which overrides
+   any `txtOwnerId` in `-f` values files. Default `EXTERNAL_DNS_TXT_OWNER_ID` is
+   `ccluster-cp`, matching existing ownership records when this is the only control plane
+   in those zones. A second control plane sharing the same zones needs a different ID:
 
    ```bash
    make deploy-cp KUBE_CONTEXT_CP=<context> BASE_DOMAIN=planes.example.com DNS=true \
+     HELM_ARGS='-f dns-values.yaml'
+   EXTERNAL_DNS_TXT_OWNER_ID=ccluster-cp-<cluster> \
+     make deploy-cp KUBE_CONTEXT_CP=<context> BASE_DOMAIN=planes.example.com DNS=true \
      HELM_ARGS='-f dns-values.yaml'
    ```
 

@@ -100,7 +100,7 @@ external-dns:
     name: <provider>        # such as aws, azure, google or cloudflare
   domainFilters:
     - planes.example.com    # the base domain
-  txtOwnerId: <unique per control plane>
+  txtOwnerId: ccluster-cp  # sole control plane in these zones; see below for a second plane
   # Credentials, in the form the provider's tutorial gives: for example a ServiceAccount
   # annotation for workload identity, or environment variables from a Secret.
   serviceAccount:
@@ -109,12 +109,14 @@ external-dns:
 ```
 
 `txtOwnerId` is required when external-dns is enabled - Helm rejects the install without
-one - and must be unique among every external-dns that writes one of its zones, in
-particular unique per control plane: with `policy: sync` two external-dns sharing an
-owner ID delete each other's records on every sync. Nothing tracks that the value you
-choose is unique, so pick one that names this control plane, such as
-`ccluster-cp-<cluster>`. Changing it orphans the records published under the old ID:
-reclaim them by editing each TXT ownership record's value to the new ID, or delete them.
+one. Existing ownership records already use `ccluster-cp`: if this is the only control
+plane writing these zones, keep `txtOwnerId: ccluster-cp` so external-dns continues to
+update and delete them. A second control plane that shares the same zones must use a
+different ID, such as `ccluster-cp-<cluster>`, unique among every external-dns that writes
+one of its zones; with `policy: sync` two external-dns sharing an owner ID delete each
+other's records on every sync. Nothing tracks that the value you choose is unique.
+Changing `txtOwnerId` orphans records published under the old ID: reclaim them by editing
+each TXT ownership record's value to the new ID, or delete them.
 
 The chart bundles external-dns chart 1.19.0, which runs external-dns v0.19.0. external-dns's
 [tutorials](https://github.com/kubernetes-sigs/external-dns/tree/v0.19.0/docs/tutorials)
