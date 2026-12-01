@@ -49,9 +49,8 @@ metadata:
   labels:
     app.kubernetes.io/name: bearer-authz
 spec:
-  # Every gateway request waits on a check, and none passes while no replica is ready.
-  # Two, with the PodDisruptionBudget below, keep one serving through a drain.
-  replicas: 2
+  # No replicas: the HorizontalPodAutoscaler below owns them, and Argo CD would otherwise
+  # reset them on every sync.
   selector:
     matchLabels:
       app.kubernetes.io/name: bearer-authz
@@ -96,10 +95,12 @@ spec:
               path: /healthz
               port: probes
             periodSeconds: 10
-          # No CPU limit: throttling would delay every gateway request.
+          # No CPU limit: throttling would delay every gateway request. A check costs at
+          # most about 0.1ms of CPU over HTTP (measured with client and server together),
+          # so a pod at the HPA's 70% of this request answers about 1,750 checks a second.
           resources:
             requests:
-              cpu: 50m
+              cpu: 250m
               memory: 64Mi
             limits:
               memory: 256Mi
@@ -124,6 +125,31 @@ spec:
       port: 8000
       targetPort: http
       appProtocol: http
+---
+# Every gateway request waits on a check, and none passes while no replica is ready, so
+# bearer-authz scales with the Gateway's load. Until metrics-server, which cluster_base
+# installs later, reports, the HPA holds minReplicas.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bearer-authz
+  namespace: gateway-system
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: bearer-authz
+  # Two, with the PodDisruptionBudget below, keep one serving through a drain.
+  minReplicas: 2
+  # About 35,000 checks a second at the target.
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
