@@ -9,6 +9,8 @@ SPDX-License-Identifier: Apache-2.0
 package gatewayistio
 
 import (
+	"errors"
+
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	"github.com/NVIDIA/ccluster/catalogs"
 )
@@ -22,9 +24,30 @@ const (
 
 // Values is the top-level values document for catalogs/cluster_base/gateway_istio.
 //
-// It is empty: other charts attach to the Gateway by its fixed name and namespace, and
-// nothing in the chart varies per cluster.
-type Values struct{}
+// Nothing about the Gateway itself is configurable: other charts attach to it by its
+// fixed name and namespace.
+type Values struct {
+	BearerAuthz *BearerAuthz `json:"bearerAuthz,omitempty"`
+}
+
+// BearerAuthz configures bearer-authz, the ext_authz service that checks bearer tokens
+// at the Gateway. The chart's AuthorizationPolicy sends it every request but ACME
+// HTTP-01 challenges, and a request passes only with the token that a Secret in the
+// namespace serving its host on port 443 sets; see bearer-authz/ in this chart.
+type BearerAuthz struct {
+	// Image is the bearer-authz image. It must provide /bearer-authz. The chart ships
+	// ghcr.io/nvidia/ccluster-bearer-authz at this repository's VERSION.
+	Image *string `json:"image,omitempty"`
+}
+
+// Validate rejects an empty bearerAuthz.image, which would render a Deployment that cannot
+// pull and so deny every request through the Gateway.
+func (v Values) Validate() error {
+	if v.BearerAuthz != nil && v.BearerAuthz.Image != nil && *v.BearerAuthz.Image == "" {
+		return errors.New("bearerAuthz.image is empty; leave it unset for the default")
+	}
+	return nil
+}
 
 // New returns the gateway-istio chart entry, installed into namespace with values. The
 // chart's objects are all in gateway-system, whatever namespace is.

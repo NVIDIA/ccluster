@@ -1,3 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# No values: the templates read none.
+# Chart defaults for catalogs/cluster_base/gateway_istio. The Gateway itself reads no
+# values; see component.go for the schema.
+
+# bearer-authz, the ext_authz service the Gateway's AuthorizationPolicy sends every
+# request but ACME HTTP-01 challenges to.
+bearerAuthz:
+  # Built from bearer-authz/ in this chart. Its tag is the root VERSION file: a release PR
+  # changes both, and component_test.go fails when they differ.
+  image: ghcr.io/nvidia/ccluster-bearer-authz:0.1.0
