@@ -22,12 +22,14 @@ SPDX-License-Identifier: Apache-2.0
 //	go run ./examples/quickstart/go/deploy -context <control-plane context> \
 //	    -namespace team-a -infra-plane edge-1
 //
-// Rollout takes several minutes. When it finishes, the command prints a request to try.
+// Rollout takes several minutes. When it finishes, the command prints a request to try,
+// with the bearer token it generated for the model server.
 // Add -delete to remove the model server, then the dependencies.
 package main
 
 import (
 	"context"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"log"
@@ -128,6 +130,9 @@ func deploy(ctx context.Context, client *cclclient.Client, plane string) error {
 		return err
 	}
 	domain := infraPlane.Status.Domain
+	// The Gateway's authorization service rejects every request to the host without this
+	// token. Each run sets a new one.
+	token := rand.Text()
 	size := deployments.Resources{CPU: "2", Memory: "2Gi"}
 	serviceComponents, err := components(plane, []named{
 		{service, entry(inferencedeployment.New(service, inferencedeployment.Values{
@@ -145,7 +150,7 @@ func deploy(ctx context.Context, client *cclclient.Client, plane string) error {
 				"--host", "0.0.0.0",
 				"--port", "8080",
 			},
-			Endpoint:      deployments.Endpoint{Domain: domain},
+			Endpoint:      deployments.Endpoint{Domain: domain, EndpointBearerToken: &token},
 			ContainerPort: 8080,
 			Healthcheck:   new("/health"),
 		}))},
@@ -162,7 +167,8 @@ func deploy(ctx context.Context, client *cclclient.Client, plane string) error {
 
 	host := fmt.Sprintf("%s.gateway.%s", service, domain)
 	fmt.Printf("\n%s is running at https://%s. Try:\n\n", service, host)
-	fmt.Printf("  curl https://%s/v1/chat/completions -H 'Content-Type: application/json' \\\n", host)
+	fmt.Printf("  curl https://%s/v1/chat/completions -H 'Authorization: Bearer %s' \\\n", host, token)
+	fmt.Printf("    -H 'Content-Type: application/json' \\\n")
 	fmt.Printf("    -d '{\"messages\": [{\"role\": \"user\", \"content\": \"What is Kubernetes, in one sentence?\"}]}'\n")
 	return nil
 }

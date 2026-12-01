@@ -17,10 +17,8 @@ the implementation's, so an including chart never names one.
      A chart renders them all from one template, so it cannot leave one out. */}}
 {{- define "edge.objects" -}}
 {{ include "edge.listener" . }}
-{{- with include "edge.bearerTokenSecret" . }}
 ---
-{{ . }}
-{{- end }}
+{{ include "edge.bearerTokenSecret" . }}
 {{- with include (printf "edge.%s.objects" (include "edge.gatewayImplementation" .)) . }}
 ---
 {{ . }}

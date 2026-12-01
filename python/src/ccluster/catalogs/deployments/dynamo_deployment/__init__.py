@@ -398,9 +398,11 @@ class Values(BaseModel):
         None
     )
     """
-    EndpointBearerToken, when set, is stored in the Secret <name>-bearer-token, from
-    which the Gateway's authorization service rejects requests to the host whose
-    Authorization header is not "Bearer <token>". Unset, the host needs no token.
+    EndpointBearerToken is stored in the Secret <name>-bearer-token, from which the
+    Gateway's authorization service rejects requests to the host whose Authorization
+    header is not "Bearer <token>". Required, without a space, tab, CR or LF: the
+    authorization service denies every request to a host without a valid token, so
+    Validate rejects a missing or malformed one and the chart fails to render with it.
     """
     gateway_implementation: Annotated[
         GatewayImplementation | None,
