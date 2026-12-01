@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # Publish every merge to main as <next>-dev.<N>, N being the commit count: both operator
-# images and the compute-ssh launcher image as :<sha> and :<next>-dev.<N>, and both charts
-# as <next>-dev.<N> (pointing at the :<sha> operator images), all to GHCR. ccluster-py goes
-# to PyPI as the same version, which uv writes <next>.dev<N>. After a release candidate
-# X.Y.Z-rc.K the version is X.Y.Z-rc.K.post.<N>.
+# images, the compute-ssh launcher image and the bearer-authz image as :<sha> and
+# :<next>-dev.<N>, and both charts as <next>-dev.<N> (pointing at the :<sha> operator
+# images), all to GHCR. ccluster-py goes to PyPI as the same version, which uv writes
+# <next>.dev<N>. After a release candidate X.Y.Z-rc.K the version is X.Y.Z-rc.K.post.<N>.
 #
 # This is the build half of the release flow. release.yml never builds an image; it
 # retags what this workflow pushed. It also lets an unreleased main commit be deployed

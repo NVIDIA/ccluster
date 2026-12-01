@@ -1,0 +1,137 @@
+{{- /*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+# The bearer token ext_authz service, built from bearer-authz/ in this chart. The
+# AuthorizationPolicy in authorization-policy.yaml sends every gateway request to it, and
+# the istio component registers it as the mesh extension provider "bearer-authz" at
+# bearer-authz.gateway-system.svc.cluster.local:8000. Those two names are fixed.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bearer-authz
+  namespace: gateway-system
+---
+# The service watches the bearer token Secrets the deployment charts write into tenant
+# namespaces, and the ListenerSets that show which namespace serves a host. RBAC cannot
+# limit a list to a label, so the role allows reading every Secret in the cluster, though
+# the service lists only labelled ones.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ccl-bearer-authz
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [listenersets]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ccl-bearer-authz
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ccl-bearer-authz
+subjects:
+  - kind: ServiceAccount
+    name: bearer-authz
+    namespace: gateway-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bearer-authz
+  namespace: gateway-system
+  labels:
+    app.kubernetes.io/name: bearer-authz
+spec:
+  # Every gateway request waits on a check, and none passes while no replica is ready.
+  # Two, with the PodDisruptionBudget below, keep one serving through a drain.
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bearer-authz
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bearer-authz
+    spec:
+      serviceAccountName: bearer-authz
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: bearer-authz
+      # Longer than the service's 5s drain after SIGTERM plus its 10s shutdown timeout.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: bearer-authz
+          image: {{ .Values.bearerAuthz.image | quote }}
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: probes
+              containerPort: 8081
+          # Ready once the Secret and ListenerSet caches have synced. Before that the
+          # service denies every check.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probes
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            periodSeconds: 10
+          # No CPU limit: throttling would delay every gateway request.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bearer-authz
+  namespace: gateway-system
+  labels:
+    app.kubernetes.io/name: bearer-authz
+spec:
+  selector:
+    app.kubernetes.io/name: bearer-authz
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      appProtocol: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: bearer-authz
+  namespace: gateway-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bearer-authz
