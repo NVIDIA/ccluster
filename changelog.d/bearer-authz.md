@@ -19,6 +19,8 @@
   token applies on every port of `ccl-gateway`. A request to the host on another port,
   which another namespace's listener may route to that namespace's backend, is checked
   against the token of the namespace that serves the host on port 443.
+- `bearer-authz` scales on CPU with a HorizontalPodAutoscaler from 2 to 20 replicas (250m
+  CPU request each), and a PodDisruptionBudget keeps one replica through a drain.
 - `bearer-authz` runs with a ClusterRole that lists and watches every Secret and
   ListenerSet in the cluster: RBAC cannot narrow a list to the bearer token label.
 - The `istio` component registers the mesh extension provider `bearer-authz`.
