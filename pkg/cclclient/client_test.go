@@ -154,6 +154,31 @@ func TestApplyInfraPlaneWritesPlaneAndArgoCDSecret(t *testing.T) {
 	}
 }
 
+// ServerName is written as tlsClientConfig.serverName, the field Argo CD and the operator
+// check the API server's certificate against.
+func TestApplyInfraPlaneWritesServerName(t *testing.T) {
+	ctx := t.Context()
+	client := newClient(t)
+
+	if _, err := client.ApplyInfraPlane(ctx, cclclient.InfraPlaneOptions{
+		Name: "gpu-a", Server: server, BearerToken: token, CACert: caCert, ServerName: "kubernetes.default.svc",
+	}); err != nil {
+		t.Fatalf("ApplyInfraPlane() error = %v", err)
+	}
+
+	wantConfig := map[string]any{
+		"bearerToken": token,
+		"tlsClientConfig": map[string]any{
+			"insecure":   false,
+			"caData":     base64.StdEncoding.EncodeToString(caCert),
+			"serverName": "kubernetes.default.svc",
+		},
+	}
+	if got := clusterConfig(t, credentialsSecret(t, client, "gpu-a")); !reflect.DeepEqual(got, wantConfig) {
+		t.Errorf("config = %v, want %v", got, wantConfig)
+	}
+}
+
 // Re-registering rotates the token in place: the same field manager owns every field, so
 // the second apply updates rather than conflicts.
 func TestApplyInfraPlaneAgainUpdatesTheCredentials(t *testing.T) {
@@ -206,6 +231,22 @@ func TestApplyInfraPlaneWithRejectedNameWritesNoCredentials(t *testing.T) {
 	if _, err := kubeClient.CoreV1().Secrets(client.Namespace()).Get(ctx,
 		cclclient.CredentialsSecretName("gpu.a"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Errorf("credentials Secret: error = %v, want NotFound", err)
+	}
+}
+
+func TestCheckInfraPlaneValidatesWithoutWriting(t *testing.T) {
+	ctx := t.Context()
+	client := newClient(t)
+
+	if err := client.CheckInfraPlane(ctx, "gpu-a"); err != nil {
+		t.Fatalf("CheckInfraPlane() error = %v", err)
+	}
+	if _, err := client.GetInfraPlane(ctx, "gpu-a"); !apierrors.IsNotFound(err) {
+		t.Errorf("GetInfraPlane() after CheckInfraPlane: error = %v, want NotFound", err)
+	}
+
+	if err := client.CheckInfraPlane(ctx, "gpu.a"); !apierrors.IsInvalid(err) {
+		t.Errorf("CheckInfraPlane(gpu.a) error = %v, want Invalid", err)
 	}
 }
 

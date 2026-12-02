@@ -14,13 +14,17 @@ import (
 	"fmt"
 	"os"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	apiregistrationv1 "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
+	certmanagerv1 "github.com/NVIDIA/ccluster/internal/api/certmanager/v1"
+	kaiv1 "github.com/NVIDIA/ccluster/internal/api/kai/v1"
 	"github.com/NVIDIA/ccluster/internal/controller/ip"
 	"github.com/NVIDIA/ccluster/internal/manager"
 	verifierregistry "github.com/NVIDIA/ccluster/internal/registry/verifier_registry"
@@ -33,6 +37,10 @@ func init() {
 	utilruntime.Must(cclusternvidiacomv1alpha1.AddToScheme(scheme))
 	// APIServices, which metrics_server's Verifier reads.
 	utilruntime.Must(apiregistrationv1.AddToScheme(scheme))
+	// ClusterIssuers, which final_stack's Verifier reads.
+	utilruntime.Must(certmanagerv1.AddToScheme(scheme))
+	// KAI Configs and SchedulingShards, which kai_scheduler's Verifier reads.
+	utilruntime.Must(kaiv1.AddToScheme(scheme))
 }
 
 func main() {
@@ -40,6 +48,9 @@ func main() {
 		Name:             "ccluster-ip-operator",
 		LeaderElectionID: "ip.ccluster.nvidia.com",
 		Scheme:           scheme,
+		// Leases, which the argo_rollouts and cert_manager Verifiers list by name. Caching
+		// them would watch every node's heartbeat Lease and every controller's leader Lease.
+		UncachedObjects:  []client.Object{&coordinationv1.Lease{}},
 		SetupControllers: setupControllers,
 	})
 	if err != nil {

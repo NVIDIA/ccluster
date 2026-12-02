@@ -128,7 +128,10 @@ section maps them to chart values. Put those values under `external-dns:`, and a
 by name must trust this one. [Development: DNS and external-dns](development.md#dns-and-external-dns)
 has a Route53 example with IRSA and its IAM policy. The chart already sets `sources` and
 `namespaced`, so that external-dns publishes only the operator's DNSEndpoints; set
-`txtOwnerId`, which limits deletions to the records it created itself.
+`txtOwnerId`, which limits deletions to the records it created itself. Give `extraArgs` as
+a map, although the upstream chart also accepts a list: the chart already sets
+`txt-wildcard-replacement` in it, and its schema rejects a list, which would drop that
+flag.
 
 **New install.** Add the values file to the `helm install` above:
 
@@ -311,8 +314,8 @@ registering the cluster again reuses them.
 
 `ccluster list` and `ccluster get` read what is registered and deployed in one control-plane
 namespace. `list` prints the same columns as `kubectl get`; `get` shows one object's
-conditions, and for a component set each component in rollout order with Argo CD's sync
-and message and the health its chart reports. `infraplanes` can be written `infraplane` or
+conditions, and for a component set each component in rollout order with its sync, health
+and message, plus any removed components still being deleted. `infraplanes` can be written `infraplane` or
 `ip`, and `componentsets` `componentset` or `cs`. Add `-o yaml` or `-o json` for the objects
 themselves.
 

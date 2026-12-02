@@ -574,8 +574,8 @@ var _ = Describe("Manager", Ordered, func() {
 		// CCLInfraPlane. Both targets run the same spec:
 		// in-cluster proves the cp operator's own RBAC covers CCLClusterConfig, ex-cluster
 		// that a `ccluster register` token reaches another cluster over the network. The
-		// verdict changing only after metrics_server and kube_prometheus_stack are
-		// installed there, and the ingress LoadBalancer's address arriving, both well
+		// verdict changing only after the cluster_base charts with a check of their own
+		// are installed there, and the ingress LoadBalancer's address arriving, both well
 		// inside --infraplane-resync-period, prove the remote watch is wired to the
 		// controller.
 		//
@@ -740,12 +740,19 @@ var _ = Describe("Manager", Ordered, func() {
   provider:
     name: inmemory
   extraArgs:
-    - --inmemory-zone=`+e2eBaseDomain+`
+    inmemory-zone: `+e2eBaseDomain+`
   interval: 10s
 `), 0o600)).To(Succeed())
 			_, err = utils.Run(exec.Command("make", "deploy-cp", "BASE_DOMAIN="+e2eBaseDomain, fmt.Sprintf("IMG_CP=%s", managerImage),
 				"ARGOCD=false", "DNS=true", "HELM_ARGS=-f "+values))
 			Expect(err).NotTo(HaveOccurred(), "Failed to enable external-dns")
+
+			By("running external-dns with the chart's flags as well as the in-memory zone")
+			args, err := utils.Run(exec.Command("kubectl", "get", "deployment", "-n", namespace,
+				"-l", "app.kubernetes.io/name=external-dns", "-o", "jsonpath={.items[*].spec.template.spec.containers[*].args}"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(args).To(ContainSubstring(`"--txt-wildcard-replacement=wildcard"`))
+			Expect(args).To(ContainSubstring(`"--inmemory-zone=` + e2eBaseDomain + `"`))
 
 			By("restarting the controller-manager so it picks up the DNSEndpoint watch")
 			controllerPodName = restartControllerManager()
@@ -1292,6 +1299,7 @@ type: kubernetes.io/service-account-token
 
 					By("registering the " + t.name + " plane")
 					t.register(planeName)
+					DeferCleanup(deleteArgoCDLeftoverCRDs, t.cluster)
 					var err error
 
 					Eventually(func(g Gomega) {
@@ -1411,6 +1419,7 @@ type: kubernetes.io/service-account-token
 
 					By("registering the " + t.name + " plane")
 					t.register(planeName)
+					DeferCleanup(deleteArgoCDLeftoverCRDs, t.cluster)
 					var err error
 
 					Eventually(func(g Gomega) {
@@ -1516,6 +1525,7 @@ type: kubernetes.io/service-account-token
 
 					By("registering the " + t.name + " plane")
 					t.register(planeName)
+					DeferCleanup(deleteArgoCDLeftoverCRDs, t.cluster)
 					var err error
 
 					Eventually(func(g Gomega) {

@@ -80,7 +80,7 @@ Infra-plane clusters run no Argo CD of their own. The ip chart has no dependenci
 | `ccluster-ip-operator` | Runs in each infra-plane cluster. Runs every `catalogs/cluster_base` component's Verifier against the `CCLClusterConfig` singleton (§3a). Installs nothing. |
 | Argo CD | Control-plane cluster only. Does every install, upgrade and uninstall. |
 | external-dns | Control-plane cluster only, optional. Publishes the `DNSEndpoint`s the operator writes into the DNS zones the user created (§3). Infra planes run no external-dns: Ingress hosts resolve through each plane's wildcard records, and a `compute_deployment`'s SSH Service gets no DNS name until #221. |
-| `catalogs/` | The Helm chart catalog, in this Git repository. `catalogs/cluster_base/<component>` holds the 15 platform components, `catalogs/deployments/<chart>` the four tenant workload charts, `catalogs/resources/<chart>` the GPU quota queues and tenant volumes they use, and `catalogs/namespace_base` the tenant namespace baseline, each paired with a Go package describing that chart's values (§4). `catalogs/deployments/compute_deployment` also holds the source of the compute-ssh launcher image its pods run. |
+| `catalogs/` | The Helm chart catalog, in this Git repository. `catalogs/cluster_base/<component>` holds the 16 platform components, `catalogs/deployments/<chart>` the four tenant workload charts, `catalogs/resources/<chart>` the GPU quota queues and tenant volumes they use, and `catalogs/namespace_base` the tenant namespace baseline, each paired with a Go package describing that chart's values (§4). `catalogs/deployments/compute_deployment` also holds the source of the compute-ssh launcher image its pods run. |
 | `charts/{cp,ip}/chart` | How the operators themselves are deployed. Unrelated to `catalogs/`. |
 
 The two operators are separate binaries from one Go module because they run in **different
@@ -231,8 +231,8 @@ status can be read back into the `CCLInfraPlane` straight from the cluster rathe
 through argocd-server and polling. The cost is in the credentials it can use, below.
 
 It connects with the **same credentials Secret Argo CD uses**, read the way Argo CD reads it
-(`internal/remote`): `server`, and `config`'s `bearerToken`, basic auth or
-`tlsClientConfig`. A Secret with no `server`, or `https://kubernetes.default.svc` with no
+(`internal/remote`): `server`, and `config`'s `bearerToken`, basic auth, `tlsClientConfig` or
+`proxyUrl`. A Secret with no `server`, or `https://kubernetes.default.svc` with no
 credentials, registers the operator's own cluster, so the operator uses its own
 ServiceAccount — which is why the cp role grants `cclclusterconfigs`. Exec plugins and AWS
 IAM (`execProviderConfig`, `awsAuthConfig`) need binaries or a cloud identity only Argo CD's
@@ -380,7 +380,7 @@ message names the CCLInfraPlane it was created for, if any),
 `AccessDenied` (the cluster answered Unauthorized or Forbidden: the credentials are
 rejected or lack the rights), `ClusterUnreachable` (any other failure to read or write it,
 with the error as the message), `UnsupportedCredentials` or `InvalidCredentials` (`config`
-is not JSON); on any of these the copy in `status.clusterConfig` is the last one taken. It
+is not JSON or carries an invalid `proxyUrl`); on any of these the copy in `status.clusterConfig` is the last one taken. It
 is computed only once `Available` is true, and both are written in one status patch; while
 `Available` is `False` it is `Unknown/NotAvailable`, since nothing keeps the
 `CCLClusterConfig` in line then. `CRDMissing`, `Conflict`, `AccessDenied` and
@@ -521,7 +521,14 @@ changes, so the operator's own status writes do not rerun every Verifier. Servic
 exception to not watching: every API server serves them, so the labelled ones are watched,
 without a predicate, and an address the cloud provider assigns reaches
 `status.loadBalancers` at once. The manager's cache is not scoped: it holds every Service,
-as it holds every object of each kind read, so a Verifier reading a Service sees them all.
+as it holds every object of each cached kind read, so a Verifier reading a Service sees
+them all.
+Leases are the exception to caching: every node renews one every few seconds, as does
+every leader-elected controller, so the client reads Leases from the API server, listed
+by name, once per pass. A Verifier checks a controller this way when the controller
+runs leader election under a fixed Lease name, as Argo Rollouts' does: a Lease renewed
+within its duration means a replica is running and leading, while an uninstalled
+controller leaves its Lease behind, stale.
 
 Deleting the singleton uninstalls nothing, because the operator installs nothing. The
 control plane writes this object's spec and watches it, copying its status into the
@@ -1114,7 +1121,16 @@ Three charts have their own:
 - **`job_deployment`:** `Healthy` while a Pod runs, `Succeeded` or `Failed` once the Job
   finishes. A failed Pod the Job retries is not a failed job.
 - **`dynamo_deployment`:** also reads the DynamoGraphDeployment's `status.state` and
-  `Ready` condition. The worse of that and the default wins.
+  `Ready` condition. The worse of that and the default wins. The graph is `Progressing`
+  until the larger of `status.observedGeneration` and `Ready`'s `observedGeneration`
+  reaches `metadata.generation`; a failed reconcile moves only the latter. So a failed
+  update reads `Degraded` until a reconcile succeeds, also when Dynamo retries it. A known
+  gap, from reading Dynamo v1.5.1 and v1.6.2 and not yet observed: on the Grove path Dynamo
+  judges each PodClique, or a multinode component's PodCliqueScalingGroup, by its own
+  generation, not the PodCliqueSet's. In the window after Dynamo writes a new PodCliqueSet
+  template and before Grove updates its children, the graph can report `successful` for
+  the new generation, so the rollout can move on to the next component while the graph
+  still runs the previous spec's Pods.
 - **`compute_deployment`:** names the wait for the SSH Service's load balancer address
   `LoadBalancerPending`.
 
@@ -1200,9 +1216,9 @@ runs one worker (§3).
 
 - **`dependsOn`.** Ordering is a straight line; there is no dependency graph and no
   parallelism between independent components. This has a concrete cost now that
-  `catalogs/cluster_base` ships a full 15-component order: the legacy Python catalog it was
+  `catalogs/cluster_base` ships a full 16-component order: the legacy Python catalog it was
   taken from gave four of them one sync wave, and those four could have installed
-  concurrently. Here they serialise, so installing the catalog is fifteen sequential
+  concurrently. Here they serialise, so installing the catalog is sixteen sequential
   convergence waits. Dependencies recorded by name on each Application would also order
   removal and teardown correctly after an update that stopped partway, which spec positions
   and wave labels cannot (§5).
@@ -1213,10 +1229,15 @@ runs one worker (§3).
   after it, and every removal, indefinitely.
 - **One catalog per operator.** `--catalog-repo-url` and `--catalog-revision` are global, so
   a single control plane cannot mix catalogs or revisions.
-- **Real Verifiers.** Only `metrics_server`, `kube_prometheus_stack` and `external_secrets`
-  have checks of their own; every other cluster_base chart is still registered with
-  `alwaysVerified`. The remaining checks
-  (workload readiness, issuer readiness, CRDs Established) are not written yet.
+- **Real Verifiers.** Not every cluster_base chart has a check of its own yet; the rest
+  are still registered with `alwaysVerified` in `verifierregistry.Get()`. The checks that
+  exist look for what a component provides: a CRD, a Service with a ready endpoint, an
+  admission webhook with an injected CA bundle and a ready Service, an `Available`
+  APIService, a controller Lease renewed lately, a ClusterIssuer that reports Ready, or a
+  KAI Config and SchedulingShards that report Available. All but the CRD, the issuer and
+  KAI also show that the component's pods run; issuer readiness and KAI availability are
+  stored status written by another operator, so they keep reporting what it last saw if
+  it stops. None checks that a CRD is Established.
 - **Per-component verification results.** The `CCLClusterConfig` status reaches the
   `CCLInfraPlane` (§3), but per-component results are not broken out of the `Verified`
   condition's message yet.

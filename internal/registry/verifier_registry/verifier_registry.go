@@ -19,6 +19,7 @@ import (
 	externalsecrets "github.com/NVIDIA/ccluster/catalogs/cluster_base/external_secrets"
 	finalstack "github.com/NVIDIA/ccluster/catalogs/cluster_base/final_stack"
 	fluentbit "github.com/NVIDIA/ccluster/catalogs/cluster_base/fluent_bit"
+	gatewayapi "github.com/NVIDIA/ccluster/catalogs/cluster_base/gateway_api"
 	gpuoperator "github.com/NVIDIA/ccluster/catalogs/cluster_base/gpu_operator"
 	ingressnginx "github.com/NVIDIA/ccluster/catalogs/cluster_base/ingress_nginx"
 	"github.com/NVIDIA/ccluster/catalogs/cluster_base/istio"
@@ -40,9 +41,15 @@ import (
 // component is installed and configured for that cluster. It never consults Argo CD or
 // Helm release state, so it holds whichever of the two installed the chart: the control
 // plane through a CCLComponentSet, or a user with helm. ctx is the reconcile context
-// every controller-runtime read needs; r is a cached, read-only client; cfg is the
-// cluster's declared configuration, for checks that compare a component against the
-// cluster's domain.
+// every controller-runtime read needs; r is a read-only client; cfg is the cluster's
+// declared configuration, for checks that compare a component against the cluster's
+// domain.
+//
+// r reads from the manager's cache, except for the kinds the ip operator lists in
+// manager.Options.UncachedObjects, which it reads from the API server. Leases are the
+// only such kind: caching them would watch every node's heartbeat Lease, and
+// catalogs.VerifyLeaseRenewed lists them by name, which the cache cannot serve. A check
+// that needs a kind read uncached adds it there; a cached kind is watched cluster-wide.
 //
 // A check returns nil when the component is installed and configured, and otherwise an
 // error saying why not. The error text is shown to users in the CCLClusterConfig's
@@ -76,17 +83,18 @@ type Registry struct {
 // internal/controller/ip.
 func Get() *Registry {
 	r := &Registry{}
-	r.Register(argorollouts.Chart, alwaysVerified)
-	r.Register(certmanager.Chart, alwaysVerified)
+	r.Register(argorollouts.Chart, argorollouts.Verify)
+	r.Register(certmanager.Chart, certmanager.Verify)
 	r.Register(dynamoplatform.Chart, alwaysVerified)
 	r.Register(externalsecrets.Chart, externalsecrets.Verify)
-	r.Register(finalstack.Chart, alwaysVerified)
+	r.Register(finalstack.Chart, finalstack.Verify)
 	r.Register(fluentbit.Chart, alwaysVerified)
+	r.Register(gatewayapi.Chart, alwaysVerified)
 	r.Register(gpuoperator.Chart, alwaysVerified)
 	r.Register(ingressnginx.Chart, alwaysVerified)
 	r.Register(istio.Chart, alwaysVerified)
-	r.Register(kaischeduler.Chart, alwaysVerified)
-	r.Register(keda.Chart, alwaysVerified)
+	r.Register(kaischeduler.Chart, kaischeduler.Verify)
+	r.Register(keda.Chart, keda.Verify)
 	r.Register(kubeprometheusstack.Chart, kubeprometheusstack.Verify)
 	r.Register(longhorn.Chart, alwaysVerified)
 	r.Register(metricsserver.Chart, metricsserver.Verify)

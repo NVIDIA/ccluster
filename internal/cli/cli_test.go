@@ -160,7 +160,7 @@ func TestInitRejects(t *testing.T) {
 		{"an unknown context", []string{"init", "--control-plane", "nope"}, "kubeconfig could not be loaded"},
 		{
 			"a cluster without the ccluster API", []string{"init", "--control-plane", "bare"},
-			"control plane bare does not serve CCLInfraPlane; is the ccluster-cp operator installed?",
+			"control plane bare does not serve the ccluster API; is the ccluster-cp operator installed?",
 		},
 		{"no control plane", []string{"init"}, `required flag(s) "control-plane" not set`},
 	}
@@ -227,10 +227,40 @@ func TestRegisterCreatesAdminTokenAndInfraPlane(t *testing.T) {
 	if plane.Spec.ClusterCredentialsRef.Name != "edge-1-credentials" {
 		t.Errorf("clusterCredentialsRef = %q, want edge-1-credentials", plane.Spec.ClusterCredentialsRef.Name)
 	}
-	credentials := credentialsConfig(t, namespace, "edge-1")
+	credentials := credentialsConfig(t, namespace)
 	if credentials.server != apiServer.Host || credentials.config.BearerToken != token ||
 		string(credentials.config.TLSClientConfig.CAData) != string(caCert) {
 		t.Errorf("credentials = %+v, want the kubeconfig's server, the token and the CA", credentials)
+	}
+}
+
+// register copies the infra-plane context's tls-server-name into the credentials, so the
+// control plane checks the API server's certificate against the same name kubectl does.
+func TestRegisterKeepsTheTLSServerName(t *testing.T) {
+	setUpInitialized(t)
+	namespace := newNamespaceName()
+	fillTokenSecret(t)
+	reportClusterConfig(t, namespace, applied)
+
+	if _, err := run(t, "register", "edge-1", "--namespace", namespace, "--infra-plane", "ip-sni"); err != nil {
+		t.Fatal(err)
+	}
+	if got := credentialsConfig(t, namespace).config.TLSClientConfig.ServerName; got != "localhost" {
+		t.Errorf("tlsClientConfig.serverName = %q, want the context's tls-server-name localhost", got)
+	}
+}
+
+func TestRegisterWithoutTLSServerNameLeavesItUnset(t *testing.T) {
+	setUpInitialized(t)
+	namespace := newNamespaceName()
+	fillTokenSecret(t)
+	reportClusterConfig(t, namespace, applied)
+
+	if _, err := run(t, "register", "edge-1", "--namespace", namespace, "--infra-plane", "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if got := credentialsConfig(t, namespace).config.TLSClientConfig.ServerName; got != "" {
+		t.Errorf("tlsClientConfig.serverName = %q, want it unset", got)
 	}
 }
 
@@ -249,7 +279,7 @@ func TestRegisterAgainReusesTheTokenAndHonoursServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	credentials := credentialsConfig(t, namespace, "edge-1")
+	credentials := credentialsConfig(t, namespace)
 	if credentials.server != "https://edge-1:6443" || credentials.config.BearerToken != token {
 		t.Errorf("credentials = %+v, want server https://edge-1:6443 and the same token", credentials)
 	}
@@ -313,9 +343,38 @@ func TestRegisterFailsWhenTokenNeverArrives(t *testing.T) {
 
 	expectError(t, "secret kube-system/ccluster-manager-token was not given a token within 50ms",
 		"register", "edge-1", "-n", namespace, "--infra-plane", "ip")
-	if _, err := kubeClient.CoreV1().Namespaces().Get(t.Context(), namespace,
+	if _, err := clientset.CclusterV1alpha1().CCLInfraPlanes(namespace).Get(t.Context(), "edge-1",
 		metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Errorf("namespace %s: error = %v, want the control plane left alone", namespace, err)
+		t.Errorf("CCLInfraPlane after token timeout: %v, want NotFound", err)
+	}
+}
+
+// The API server refuses a NAME that is not a DNS label; that must fail register before
+// the cluster-admin ServiceAccount, binding and token exist on the infra plane.
+func TestRegisterCreatesNothingOnTheInfraPlaneForARefusedPlane(t *testing.T) {
+	setUpInitialized(t)
+	namespace := newNamespaceName()
+	fillTokenSecret(t)
+
+	expectError(t, "name must be a DNS label",
+		"register", "edge.1", "-n", namespace, "--infra-plane", "ip")
+
+	ctx := t.Context()
+	if _, err := kubeClient.CoreV1().ServiceAccounts(serviceAccountNamespace).Get(ctx,
+		serviceAccountName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("ServiceAccount after a refused register: %v, want NotFound", err)
+	}
+	if _, err := kubeClient.RbacV1().ClusterRoleBindings().Get(ctx,
+		clusterRoleBindingName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("ClusterRoleBinding after a refused register: %v, want NotFound", err)
+	}
+	if _, err := kubeClient.CoreV1().Secrets(serviceAccountNamespace).Get(ctx,
+		tokenSecretName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("token Secret after a refused register: %v, want NotFound", err)
+	}
+	if _, err := clientset.CclusterV1alpha1().CCLInfraPlanes(namespace).Get(ctx,
+		"edge.1", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("CCLInfraPlane after a refused register: %v, want NotFound", err)
 	}
 }
 
@@ -330,6 +389,11 @@ func TestRegisterRejects(t *testing.T) {
 			name: "an unknown context", config: "controlPlane:\n  context: cp\n",
 			args: []string{"--infra-plane", "nope"},
 			want: "kubeconfig could not be loaded",
+		},
+		{
+			name: "a control plane without the ccluster API", config: "controlPlane:\n  context: bare\n",
+			args: []string{"--infra-plane", "ip"},
+			want: "control plane bare does not serve the ccluster API; is the ccluster-cp operator installed?",
 		},
 		{
 			name: "a missing init",
@@ -357,6 +421,10 @@ func TestRegisterRejects(t *testing.T) {
 			}
 			expectError(t, test.want, append([]string{"register", "edge-1", "-n", newNamespaceName()},
 				test.args...)...)
+			if _, err := kubeClient.CoreV1().ServiceAccounts(serviceAccountNamespace).Get(t.Context(),
+				serviceAccountName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Errorf("ServiceAccount after a refused register: %v, want NotFound", err)
+			}
 		})
 	}
 
@@ -411,21 +479,24 @@ func TestUnregisterDeletesTheInfraPlane(t *testing.T) {
 
 func TestUnregisterRejects(t *testing.T) {
 	tests := []struct {
-		name        string
-		initialized bool
-		args        []string
-		want        string
+		name         string
+		controlPlane string
+		args         []string
+		want         string
 	}{
-		{"a missing init", false, []string{"-n", "tenant-a"}, "run ccluster init first"},
-		{"no namespace", true, nil, `required flag(s) "namespace" not set`},
-		{"an infra plane", true, []string{"-n", "tenant-a", "--infra-plane", "ip"}, "unknown flag: --infra-plane"},
+		{"a missing init", "", []string{"-n", "tenant-a"}, "run ccluster init first"},
+		{
+			"a control plane without the ccluster API", "bare", []string{"-n", "tenant-a"},
+			"control plane bare does not serve the ccluster API; is the ccluster-cp operator installed?",
+		},
+		{"no namespace", "cp", nil, `required flag(s) "namespace" not set`},
+		{"an infra plane", "cp", []string{"-n", "tenant-a", "--infra-plane", "ip"}, "unknown flag: --infra-plane"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if test.initialized {
-				setUpInitialized(t)
-			} else {
-				setUp(t)
+			configFile := setUp(t)
+			if test.controlPlane != "" {
+				writeConfig(t, configFile, "controlPlane:\n  context: "+test.controlPlane+"\n")
 			}
 			expectError(t, test.want, append([]string{"unregister", "edge-1"}, test.args...)...)
 		})
@@ -446,6 +517,12 @@ func setUp(t *testing.T) string {
 		Server:                   apiServer.Host,
 		CertificateAuthorityData: apiServer.CAData,
 	}
+	// The same API server, reached with a tls-server-name the serving certificate names.
+	kubeconfig.Clusters["envtest-sni"] = &clientcmdapi.Cluster{
+		Server:                   apiServer.Host,
+		CertificateAuthorityData: apiServer.CAData,
+		TLSServerName:            "localhost",
+	}
 	kubeconfig.Clusters["bare"] = &clientcmdapi.Cluster{Server: bare.URL}
 	kubeconfig.AuthInfos["envtest"] = &clientcmdapi.AuthInfo{
 		ClientCertificateData: apiServer.CertData,
@@ -456,6 +533,7 @@ func setUp(t *testing.T) string {
 	for _, name := range []string{"cp", "ip"} {
 		kubeconfig.Contexts[name] = &clientcmdapi.Context{Cluster: "envtest", AuthInfo: "envtest"}
 	}
+	kubeconfig.Contexts["ip-sni"] = &clientcmdapi.Context{Cluster: "envtest-sni", AuthInfo: "envtest"}
 	kubeconfig.Contexts["bare"] = &clientcmdapi.Context{Cluster: "bare", AuthInfo: "bare"}
 	kubeconfigPath := filepath.Join(dir, "kubeconfig")
 	if err := clientcmd.WriteToFile(*kubeconfig, kubeconfigPath); err != nil {
@@ -628,11 +706,12 @@ type credentials struct {
 	config cclclient.ClusterConfig
 }
 
-func credentialsConfig(t *testing.T, namespace, plane string) credentials {
+// credentialsConfig reads the credentials Secret register writes for the edge-1 cluster.
+func credentialsConfig(t *testing.T, namespace string) credentials {
 	t.Helper()
 
 	secret, err := kubeClient.CoreV1().Secrets(namespace).Get(t.Context(),
-		cclclient.CredentialsSecretName(plane), metav1.GetOptions{})
+		cclclient.CredentialsSecretName("edge-1"), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
