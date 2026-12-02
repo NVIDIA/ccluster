@@ -673,7 +673,7 @@ helm-adopt-crds-cp: ## Hand CRDs installed by `make install` (or the old kustomi
 	fi; \
 	unowned="$$("$(KUBECTL)" get crd -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null | sed 's#^customresourcedefinition\.apiextensions\.k8s\.io/##' | grep -E 'ccluster\.nvidia\.com$$' || true)"; \
 	names=""; \
-	for crd in $$unowned; do case " $$ship " in *" $$crd "*) names="$$names $$crd";; esac; done; \
+	for crd in $$unowned; do case " $$ship " in *" $$crd "*) names="$$names crd/$$crd";; esac; done; \
 	if [ -z "$$names" ]; then echo "No unowned cp CRDs found; nothing to adopt."; exit 0; fi; \
 	echo "Adopting into release $(HELM_RELEASE_CP)/$(HELM_NAMESPACE_CP):"; echo "$$names"; \
 	"$(KUBECTL)" label $$names app.kubernetes.io/managed-by=Helm --overwrite; \
@@ -691,7 +691,7 @@ helm-adopt-crds-ip: ## Hand CRDs installed by `make install` over to the ip Helm
 	fi; \
 	unowned="$$("$(KUBECTL)" get crd -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null | sed 's#^customresourcedefinition\.apiextensions\.k8s\.io/##' | grep -E 'ccluster\.nvidia\.com$$' || true)"; \
 	names=""; \
-	for crd in $$unowned; do case " $$ship " in *" $$crd "*) names="$$names $$crd";; esac; done; \
+	for crd in $$unowned; do case " $$ship " in *" $$crd "*) names="$$names crd/$$crd";; esac; done; \
 	if [ -z "$$names" ]; then echo "No unowned ip CRDs found; nothing to adopt."; exit 0; fi; \
 	echo "Adopting into release $(HELM_RELEASE_IP)/$(HELM_NAMESPACE_IP):"; echo "$$names"; \
 	"$(KUBECTL)" label $$names app.kubernetes.io/managed-by=Helm --overwrite; \
