@@ -509,8 +509,10 @@ specially. The catalog's `ingress_nginx` chart labels its controller Service `in
 another chart exposes a LoadBalancer the same way, under its own name, with no operator or
 API change. The label, not the name, identifies a Service: the name follows the Helm
 release, which differs between a `CCLComponentSet` and a `helm install`. Like a Verifier, this reads live Services, never Argo CD or Helm release
-state, and an address not assigned yet does not fail `Verified`: it means not reachable
-yet, not misconfigured.
+state. The report itself does not fail `Verified` on an address not assigned yet; a
+component's Verifier decides whether it needs one. `gateway_istio`'s does: istiod sets the
+Gateway `Programmed` only once its Service has an address, and the Verifier requires
+`Programmed`, since without an address no tenant request reaches the cluster.
 
 Verifiers read state the operator does not write, and the kinds they will read are
 installed by the very components being verified — controller-runtime never starts a
@@ -1234,11 +1236,13 @@ runs one worker (§3).
   are still registered with `alwaysVerified` in `verifierregistry.Get()`. The checks that
   exist look for what a component provides: a CRD, a Service with a ready endpoint, an
   admission webhook with an injected CA bundle and a ready Service, an `Available`
-  APIService, a controller Lease renewed lately, a ClusterIssuer that reports Ready, or a
-  KAI Config and SchedulingShards that report Available. All but the CRD, the issuer and
-  KAI also show that the component's pods run; issuer readiness and KAI availability are
-  stored status written by another operator, so they keep reporting what it last saw if
-  it stops. None checks that a CRD is Established.
+  APIService, a controller Lease renewed lately, a ClusterIssuer that reports Ready, a
+  KAI Config and SchedulingShards that report Available, a Gateway `Accepted` and
+  `Programmed` for its generation, or an AuthorizationPolicy that exists. All but the
+  CRD, the issuer, KAI, the Gateway and the AuthorizationPolicy also show that the
+  component's pods run; issuer readiness, KAI availability and the Gateway's conditions
+  are stored status written by another operator, so they keep reporting what it last saw
+  if it stops. None checks that a CRD is Established.
 - **Per-component verification results.** The `CCLClusterConfig` status reaches the
   `CCLInfraPlane` (§3), but per-component results are not broken out of the `Verified`
   condition's message yet.

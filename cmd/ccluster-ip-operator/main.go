@@ -24,6 +24,7 @@ import (
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	certmanagerv1 "github.com/NVIDIA/ccluster/internal/api/certmanager/v1"
+	gatewayv1 "github.com/NVIDIA/ccluster/internal/api/gatewayapi/v1"
 	kaiv1 "github.com/NVIDIA/ccluster/internal/api/kai/v1"
 	"github.com/NVIDIA/ccluster/internal/controller/ip"
 	"github.com/NVIDIA/ccluster/internal/manager"
@@ -41,6 +42,8 @@ func init() {
 	utilruntime.Must(certmanagerv1.AddToScheme(scheme))
 	// KAI Configs and SchedulingShards, which kai_scheduler's Verifier reads.
 	utilruntime.Must(kaiv1.AddToScheme(scheme))
+	// Gateways, which gateway_istio's Verifier reads.
+	utilruntime.Must(gatewayv1.AddToScheme(scheme))
 }
 
 func main() {
