@@ -14,7 +14,6 @@ import (
 	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -86,8 +85,10 @@ var authorizationPolicyKind = schema.GroupVersionKind{
 // Verify checks that the shared Gateway serves tenant requests and checks their bearer
 // tokens, in this order:
 //
-//   - The Gateway is Accepted and Programmed for its current generation.
-//   - Its Service has a ready endpoint: Istio sets Programmed without waiting for the
+//   - The Gateway is Accepted and Programmed for its current generation. istiod sets
+//     Programmed from the address of the Service it generated, so a LoadBalancer still
+//     waiting for an address fails here: no request from outside the cluster arrives.
+//   - Its Service has a ready endpoint: istiod sets Programmed without waiting for the
 //     gateway pods to be ready.
 //   - The AuthorizationPolicy exists. Without it the Gateway checks no tokens.
 //   - The bearer-authz Service has a ready endpoint. Without one the Gateway denies every
@@ -120,17 +121,9 @@ func verifyGateway(ctx context.Context, r client.Reader) error {
 		return fmt.Errorf("reading Gateway %s: %w", key, err)
 	}
 	for _, t := range []string{gatewayv1.ConditionAccepted, gatewayv1.ConditionProgrammed} {
-		c := apimeta.FindStatusCondition(gw.Status.Conditions, t)
-		switch {
-		case c == nil:
-			return fmt.Errorf("no %s condition on Gateway %s", t, key)
-		// Status goes before generation. The CRD's default condition, Unknown with
-		// "Waiting for controller", has no generation, and its message says more.
-		case c.Status != metav1.ConditionTrue:
-			return fmt.Errorf("%s=%s on Gateway %s: %s: %s", t, c.Status, key, c.Reason, c.Message)
-		case c.ObservedGeneration != gw.Generation:
-			return fmt.Errorf("stale %s on Gateway %s: observed generation %d, want %d",
-				t, key, c.ObservedGeneration, gw.Generation)
+		if err := catalogs.VerifyConditionCurrent("Gateway "+key.String(), gw.Generation,
+			gw.Status.Conditions, t); err != nil {
+			return err
 		}
 	}
 	return nil

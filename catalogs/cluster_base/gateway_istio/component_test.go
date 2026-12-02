@@ -92,9 +92,9 @@ func gateway(conditions ...metav1.Condition) *gatewayv1.Gateway {
 	}
 }
 
-// accepted and programmed are the conditions istiod writes on a Gateway it serves, for
-// generation 2.
 var (
+	// accepted and programmed are the conditions istiod writes on a Gateway it serves, for
+	// generation 2.
 	accepted = metav1.Condition{
 		Type: gatewayv1.ConditionAccepted, Status: metav1.ConditionTrue, ObservedGeneration: 2,
 		Reason: "Accepted", Message: "Resource accepted",
@@ -104,25 +104,27 @@ var (
 		Reason:  "Programmed",
 		Message: "Resource programmed, assigned to service(s) ccl-gateway-istio.gateway-system.svc.cluster.local:80",
 	}
+	// pending is the Accepted condition as the Gateway CRD defaults it, before any
+	// controller writes it.
+	pending = metav1.Condition{
+		Type: gatewayv1.ConditionAccepted, Status: metav1.ConditionUnknown,
+		Reason: "Pending", Message: "Waiting for controller",
+	}
+	// addressNotAssigned is the Programmed condition istiod 1.32 writes, for generation 2,
+	// while the LoadBalancer Service it generated has no external address.
+	addressNotAssigned = metav1.Condition{
+		Type: gatewayv1.ConditionProgrammed, Status: metav1.ConditionFalse, ObservedGeneration: 2,
+		Reason: "AddressNotAssigned",
+		Message: "Assigned to service(s) ccl-gateway-istio.gateway-system.svc.cluster.local:80, " +
+			"but failed to assign to all requested addresses: " +
+			`address pending for hostname "ccl-gateway-istio.gateway-system.svc.cluster.local"`,
+	}
 )
 
 // stale returns c as istiod wrote it for generation 1.
 func stale(c metav1.Condition) metav1.Condition {
 	c.ObservedGeneration = 1
 	return c
-}
-
-// addressPending is the Programmed message istiod 1.32 writes while the LoadBalancer
-// Service it generated has no external address.
-const addressPending = "Assigned to service(s) ccl-gateway-istio.gateway-system.svc.cluster.local:80, " +
-	"but failed to assign to all requested addresses: " +
-	`address pending for hostname "ccl-gateway-istio.gateway-system.svc.cluster.local"`
-
-// pending is a condition as the Gateway CRD defaults it, before any controller writes it.
-func pending(conditionType string) metav1.Condition {
-	return metav1.Condition{
-		Type: conditionType, Status: metav1.ConditionUnknown, Reason: "Pending", Message: "Waiting for controller",
-	}
 }
 
 // service returns the Service name in gatewayNamespace and an EndpointSlice with one
@@ -167,44 +169,45 @@ func TestVerify(t *testing.T) {
 				service(gatewayService, true), service(bearerAuthzService, true)),
 		},
 		{
+			// The LoadBalancer Service istiod generated has no external address yet, so no
+			// request from outside the cluster arrives, however ready the rest is.
+			name: "address not assigned",
+			objects: slices.Concat(
+				[]client.Object{gateway(accepted, addressNotAssigned), authorizationPolicy()},
+				service(gatewayService, true), service(bearerAuthzService, true)),
+			want: "Gateway gateway-system/ccl-gateway is not Programmed: AddressNotAssigned: " +
+				addressNotAssigned.Message,
+		},
+		{
 			name: "not installed",
 			want: "no Gateway gateway-system/ccl-gateway found",
 		},
 		{
 			// No controller serves the istio GatewayClass, such as before istiod runs.
 			name:    "no controller",
-			objects: []client.Object{gateway(pending(gatewayv1.ConditionAccepted), pending(gatewayv1.ConditionProgrammed))},
-			want:    "Accepted=Unknown on Gateway gateway-system/ccl-gateway: Pending: Waiting for controller",
+			objects: []client.Object{gateway(pending)},
+			want:    "Gateway gateway-system/ccl-gateway is not Accepted: Pending: Waiting for controller",
 		},
 		{
 			name:    "no conditions",
 			objects: []client.Object{gateway()},
-			want:    "no Accepted condition on Gateway gateway-system/ccl-gateway",
+			want:    "Gateway gateway-system/ccl-gateway does not report Accepted",
 		},
 		{
 			name:    "no Programmed condition",
 			objects: []client.Object{gateway(accepted)},
-			want:    "no Programmed condition on Gateway gateway-system/ccl-gateway",
-		},
-		{
-			// The LoadBalancer Service istiod generated has no external address yet.
-			name: "no address",
-			objects: []client.Object{gateway(accepted, metav1.Condition{
-				Type: gatewayv1.ConditionProgrammed, Status: metav1.ConditionFalse, ObservedGeneration: 2,
-				Reason: "AddressNotAssigned", Message: addressPending,
-			})},
-			want: "Programmed=False on Gateway gateway-system/ccl-gateway: AddressNotAssigned: " + addressPending,
+			want:    "Gateway gateway-system/ccl-gateway does not report Programmed",
 		},
 		{
 			// istiod has not yet acted on the latest spec, such as right after an upgrade.
 			name:    "Accepted for an older generation",
 			objects: []client.Object{gateway(stale(accepted), programmed)},
-			want:    "stale Accepted on Gateway gateway-system/ccl-gateway: observed generation 1, want 2",
+			want:    "Gateway gateway-system/ccl-gateway reports Accepted for generation 1, not the current 2",
 		},
 		{
 			name:    "Programmed for an older generation",
 			objects: []client.Object{gateway(accepted, stale(programmed))},
-			want:    "stale Programmed on Gateway gateway-system/ccl-gateway: observed generation 1, want 2",
+			want:    "Gateway gateway-system/ccl-gateway reports Programmed for generation 1, not the current 2",
 		},
 		{
 			// Deleted, and istiod has not yet regenerated it or updated the Gateway's status.
@@ -213,7 +216,7 @@ func TestVerify(t *testing.T) {
 			want:    "no Service gateway-system/ccl-gateway-istio found",
 		},
 		{
-			// The gateway pods fail their readiness probe. Istio still sets Programmed.
+			// The gateway pods fail their readiness probe. istiod still sets Programmed.
 			name: "gateway pods not ready",
 			objects: slices.Concat(
 				[]client.Object{gateway(accepted, programmed)},

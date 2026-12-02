@@ -509,8 +509,10 @@ specially. The catalog's `ingress_nginx` chart labels its controller Service `in
 another chart exposes a LoadBalancer the same way, under its own name, with no operator or
 API change. The label, not the name, identifies a Service: the name follows the Helm
 release, which differs between a `CCLComponentSet` and a `helm install`. Like a Verifier, this reads live Services, never Argo CD or Helm release
-state, and an address not assigned yet does not fail `Verified`: it means not reachable
-yet, not misconfigured.
+state. The report itself does not fail `Verified` on an address not assigned yet; a
+component's Verifier decides whether it needs one. `gateway_istio`'s does: istiod sets the
+Gateway `Programmed` only once its Service has an address, and the Verifier requires
+`Programmed`, since without an address no tenant request reaches the cluster.
 
 Verifiers read state the operator does not write, and the kinds they will read are
 installed by the very components being verified — controller-runtime never starts a

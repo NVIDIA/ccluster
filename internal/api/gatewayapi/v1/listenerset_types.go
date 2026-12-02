@@ -11,8 +11,8 @@ import (
 
 // Condition types the Gateway controller sets, as Gateway API defines them.
 const (
-	// ConditionAccepted is True on a ListenerSet the parent Gateway admits, and on a
-	// listener the controller serves.
+	// ConditionAccepted is True on a Gateway whose configuration the controller accepts,
+	// on a ListenerSet the parent Gateway admits, and on a listener the controller serves.
 	ConditionAccepted = "Accepted"
 	// ListenerConditionConflicted is True when a listener shares its port and hostname
 	// with a listener that takes precedence, such as one on an older ListenerSet.
