@@ -199,10 +199,9 @@ only such image today. Operator binaries stay in `cmd/`.
   or a chart archive.
 - The shared Dockerfile builds the image, and it is published with the operator images.
 - The chart takes the image's tag from `global.ccluster.imageTag`, which the cp operator
-  sets on every chart from `--catalog-image-tag`, and fails to render without it unless
-  the image is set in its values. A packaged cp chart sets the flag to the tag of the
-  images built with its catalog revision, so the chart and the image always come from
-  one commit. See [Build and release contracts](build-and-release.md).
+  sets on every chart ([DESIGN.md §4](../DESIGN.md#4-cclcomponentset--an-ordered-bundle-of-charts)),
+  and fails to render without it unless the image is set in its values. See
+  [Build and release contracts](build-and-release.md).
 - `make deploy-cp` and `make run-cp` pass `CATALOG_IMAGE_TAG`, by default the last
   release in `VERSION`, while `CATALOG_REVISION` defaults to `main`. A change to the
   contract must keep the chart working with that launcher until the next release. To run

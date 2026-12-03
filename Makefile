@@ -613,11 +613,9 @@ BASE_DOMAIN ?= example.com
 # repo-server clones the repository itself, so the revision must be pushed.
 CATALOG_REPO_URL ?= https://github.com/NVIDIA/ccluster
 CATALOG_REVISION ?= main
-# The tag of the images built beside catalog charts, such as compute_deployment's
-# ccluster-compute-ssh, which the operator passes to every chart. The default is the last
-# release, VERSION, whose images exist and which changes only with a release, so deploying
-# a new commit does not re-sync every Application. To run a changed launcher, set it to
-# IMG_TAG after `make load-compute-ssh`, or to the <sha12> main.yml pushed.
+# The tag of the images built beside catalog charts, which the operator passes to every
+# chart. The default is the last release, VERSION: its images exist, and it changes only
+# with a release, so deploying a new commit does not re-sync every Application.
 CATALOG_IMAGE_TAG ?= $(RELEASE_VERSION)
 # Argo CD clones the catalog anonymously unless told otherwise, which is all the public
 # catalog needs. A private fork is answered with "authentication required: Repository not
