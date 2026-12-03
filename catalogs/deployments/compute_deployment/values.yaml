@@ -11,7 +11,5 @@ schedulerName: kai-scheduler
 devShmSize: 512Mi
 # Ship container logs to the cluster's log pipeline.
 enableLogging: true
-# sshInjectorImage, the compute-ssh launcher image, has no default here. Unset, the chart
-# uses ghcr.io/nvidia/ccluster-compute-ssh tagged global.ccluster.imageTag, which the cp
-# operator sets from its --catalog-image-tag: the launcher built from compute-ssh/ with
-# this catalog revision.
+# sshInjectorImage overrides the compute-ssh launcher image. Unset, the chart uses
+# ghcr.io/nvidia/ccluster-compute-ssh:<global.ccluster.imageTag>; see DESIGN.md §4.

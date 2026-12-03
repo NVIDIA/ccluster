@@ -71,10 +71,10 @@ import (
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 )
 
-// ImageTagParameter is the Helm value the control-plane operator sets on every chart from
-// its --catalog-image-tag. A chart that runs an image built here takes the image's tag
-// from it; see DESIGN.md §4.
-const ImageTagParameter = "global.ccluster.imageTag"
+// ImageTagKey is the key of the Helm value the control-plane operator sets on every
+// chart from its --catalog-image-tag. A chart that runs an image built here takes the
+// image's tag from it; see DESIGN.md §4.
+const ImageTagKey = "global.ccluster.imageTag"
 
 // Validator is implemented by a chart's Values when the chart cannot be installed
 // without some of them. Entry calls Validate on any values that implement it, which is

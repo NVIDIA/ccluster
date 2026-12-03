@@ -287,7 +287,8 @@ build-cli: generate fmt vet ## Build the ccluster CLI as bin/ccluster.
 .PHONY: run-cp
 run-cp: manifests generate fmt vet ## Run ccluster-cp-operator from your host.
 	go run ./cmd/ccluster-cp-operator --argocd-namespace=$(or $(ARGOCD_NAMESPACE),argocd) \
-		--dns-endpoint-namespace=$(HELM_NAMESPACE_CP) --dns-enabled=$(DNS) --base-domain=$(BASE_DOMAIN)
+		--dns-endpoint-namespace=$(HELM_NAMESPACE_CP) --dns-enabled=$(DNS) --base-domain=$(BASE_DOMAIN) \
+		--catalog-image-tag=$(CATALOG_IMAGE_TAG)
 
 .PHONY: run-ip
 run-ip: manifests generate fmt vet ## Run ccluster-ip-operator from your host.

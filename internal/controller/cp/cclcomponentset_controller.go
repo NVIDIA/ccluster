@@ -92,7 +92,7 @@ type CCLComponentSetReconciler struct {
 	CatalogRepoURL  string
 	CatalogRevision string
 
-	// CatalogImageTag is passed to every chart as catalogs.ImageTagParameter. Empty
+	// CatalogImageTag is passed to every chart as catalogs.ImageTagKey. Empty
 	// passes nothing.
 	CatalogImageTag string
 
