@@ -44,9 +44,9 @@ func writeValues(t *testing.T, content string) string {
 	return path
 }
 
-// helmTemplate runs helm template on chart with the values files, later files winning,
-// and returns its output. When helm fails, the error is an *exec.ExitError holding its
-// stderr.
+// helmTemplate runs helm template on chart with the image tag the cp operator sets on
+// every chart, then the values files, later files winning, and returns its output. When
+// helm fails, the error is an *exec.ExitError holding its stderr.
 func helmTemplate(t *testing.T, helm, chart string, valueFiles ...string) ([]byte, error) {
 	t.Helper()
 	// go test caches a result by the files the test process reads, and helm reads the
@@ -59,8 +59,11 @@ func helmTemplate(t *testing.T, helm, chart string, valueFiles ...string) ([]byt
 	}); err != nil {
 		t.Fatal(err)
 	}
-	args := append(make([]string, 0, 5+2*len(valueFiles)), "template", "ci", chart, "--namespace", "ccluster-ci")
-	for _, file := range valueFiles {
+	// A values file rather than --set-string, which would beat a caller's file that clears it.
+	operator := writeValues(t, `global: {ccluster: {imageTag: ci}}`)
+	files := append([]string{operator}, valueFiles...)
+	args := append(make([]string, 0, 5+2*len(files)), "template", "ci", chart, "--namespace", "ccluster-ci")
+	for _, file := range files {
 		args = append(args, "--values", file)
 	}
 	return exec.CommandContext(t.Context(), helm, args...).Output()
