@@ -36,9 +36,6 @@ SPDX-License-Identifier: Apache-2.0
 {{- .Values.sshInjectorImage -}}
 {{- else -}}
 {{- $tag := dig "ccluster" "imageTag" "" (.Values.global | default dict) -}}
-{{- if not $tag -}}
-{{- fail "sshInjectorImage is unset and global.ccluster.imageTag is empty: run the chart through a cp operator with --catalog-image-tag, or set sshInjectorImage" -}}
-{{- end -}}
-{{- printf "ghcr.io/nvidia/ccluster-compute-ssh:%v" $tag -}}
+{{- printf "ghcr.io/nvidia/ccluster-compute-ssh:%v" (required "sshInjectorImage is unset and global.ccluster.imageTag is empty: run the chart through a cp operator with --catalog-image-tag, or set sshInjectorImage" $tag) -}}
 {{- end -}}
 {{- end -}}
