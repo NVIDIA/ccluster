@@ -144,7 +144,7 @@ func main() {
 		"The revision of the catalog repository to deploy from: a branch, tag or commit SHA.")
 	flag.StringVar(&catalogImageTag, "catalog-image-tag", "",
 		"The tag of the images built with --catalog-revision, X.Y.Z for a release. Every "+
-			"chart gets it as the Helm value "+catalogs.ImageTagParameter+", and a chart that "+
+			"chart gets it as the Helm value "+catalogs.ImageTagKey+", and a chart that "+
 			"runs an image built in the catalog repository, such as compute_deployment, "+
 			"pulls that image at this tag. Empty sets nothing, and such a chart then needs "+
 			"its image set in its values.")

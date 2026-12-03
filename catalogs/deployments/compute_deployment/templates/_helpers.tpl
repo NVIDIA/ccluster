@@ -29,9 +29,8 @@ SPDX-License-Identifier: Apache-2.0
 {{- end }}
 {{- end -}}
 
-{{/* The compute-ssh launcher image: sshInjectorImage when set, otherwise the image built
-     from compute-ssh/ with the catalog revision, tagged global.ccluster.imageTag. The cp
-     operator sets that tag on every chart from its --catalog-image-tag. */}}
+{{/* The compute-ssh launcher image: sshInjectorImage, or the one tagged
+     global.ccluster.imageTag. See DESIGN.md §4. */}}
 {{- define "sshInjectorImage" -}}
 {{- if .Values.sshInjectorImage -}}
 {{- .Values.sshInjectorImage -}}

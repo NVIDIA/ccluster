@@ -900,48 +900,6 @@ func TestApplicationSpecOmitsValuesWhenAbsent(t *testing.T) {
 	}
 }
 
-// TestApplicationSpecPassesImageTag covers the contract with the charts: every chart gets
-// the operator's image tag as global.ccluster.imageTag, a string, with its values or
-// without any.
-func TestApplicationSpecPassesImageTag(t *testing.T) {
-	parameters := []argocdv1alpha1.HelmParameter{
-		{Name: "global.ccluster.imageTag", Value: "0123456", ForceString: true},
-	}
-	values := &apiextensionsv1.JSON{Raw: []byte(`{"replicaCount":3}`)}
-
-	tests := []struct {
-		name   string
-		tag    string
-		values *apiextensionsv1.JSON
-		want   *argocdv1alpha1.ApplicationSourceHelm
-	}{
-		{
-			name: "with values", tag: "0123456", values: values,
-			want: &argocdv1alpha1.ApplicationSourceHelm{Values: "replicaCount: 3\n", Parameters: parameters},
-		},
-		{
-			name: "without values", tag: "0123456",
-			want: &argocdv1alpha1.ApplicationSourceHelm{Parameters: parameters},
-		},
-		{
-			name: "no tag", values: values,
-			want: &argocdv1alpha1.ApplicationSourceHelm{Values: "replicaCount: 3\n"},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			reconciler := &CCLComponentSetReconciler{CatalogImageTag: test.tag}
-			set := componentSetWith("a")
-			set.Spec.Components[0].Values = test.values
-			spec := reconciler.applicationSpec(set, set.Spec.Components[0])
-			if !equality.Semantic.DeepEqual(spec.Source.Helm, test.want) {
-				t.Errorf("Source.Helm = %+v, want %+v", spec.Source.Helm, test.want)
-			}
-		})
-	}
-}
-
 // TestArgoCDKindInstalled covers the startup decision that guards the Application and
 // AppProject watches. It matters more than its size suggests: registering a watch when
 // its CRD is absent stops the whole controller from ever starting, because

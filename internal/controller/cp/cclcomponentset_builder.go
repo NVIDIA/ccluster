@@ -92,7 +92,7 @@ func (r *CCLComponentSetReconciler) applicationSpec(
 	if r.CatalogImageTag != "" {
 		// See DESIGN.md §4. ForceString because a commit hash can be all digits.
 		helm.Parameters = []argocdv1alpha1.HelmParameter{{
-			Name:        catalogs.ImageTagParameter,
+			Name:        catalogs.ImageTagKey,
 			Value:       r.CatalogImageTag,
 			ForceString: true,
 		}}

@@ -203,12 +203,13 @@ only such image today. Operator binaries stay in `cmd/`.
   the image is set in its values. A packaged cp chart sets the flag to the tag of the
   images built with its catalog revision, so the chart and the image always come from
   one commit. See [Build and release contracts](build-and-release.md).
-- `make deploy-cp` passes `CATALOG_IMAGE_TAG`, by default the last release in `VERSION`,
-  while `CATALOG_REVISION` defaults to `main`. A change to the contract must keep the
-  chart working with that launcher until the next release. To run a changed launcher on
-  kind, `make load-compute-ssh` and deploy with `CATALOG_IMAGE_TAG=<IMG_TAG>`; on another
-  cluster, use the `<sha12>` that `main.yml` pushed for a merged commit, or set the
-  chart's image value (`sshInjectorImage` for `compute_deployment`).
+- `make deploy-cp` and `make run-cp` pass `CATALOG_IMAGE_TAG`, by default the last
+  release in `VERSION`, while `CATALOG_REVISION` defaults to `main`. A change to the
+  contract must keep the chart working with that launcher until the next release. To run
+  a changed launcher on kind, `make load-compute-ssh` and deploy with
+  `CATALOG_IMAGE_TAG=<IMG_TAG>`; on another cluster, use the `<sha12>` that `main.yml`
+  pushed for a merged commit, or set the chart's image value (`sshInjectorImage` for
+  `compute_deployment`).
 
 ## Python generation
 
