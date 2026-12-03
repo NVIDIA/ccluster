@@ -26,22 +26,17 @@ spec:
       kind: ConfigMap
       name: ccl-gateway-params
   # For each deployment's own HTTPS listener and certificate, in a ListenerSet in its
-  # namespace. Only tenant namespaces may attach one.
+  # namespace. Any namespace may attach: the cluster has a single owner, so limiting
+  # namespaces would not separate users.
   allowedListeners:
     namespaces:
-      from: Selector
-      selector:
-        matchLabels:
-          ccluster.nvidia.com/tenant: "true"
+      from: All
   listeners:
     # For ACME HTTP-01 challenges. cert-manager creates their routes in each
-    # Certificate's namespace, so the listener admits routes from tenant namespaces.
+    # Certificate's namespace.
     - name: http
       protocol: HTTP
       port: 80
       allowedRoutes:
         namespaces:
-          from: Selector
-          selector:
-            matchLabels:
-              ccluster.nvidia.com/tenant: "true"
+          from: All

@@ -34,12 +34,15 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: ingress-nginx
 
-    # Allow traffic from the shared Gateway (cluster_base/gateway_istio), which routes
-    # requests and ACME HTTP-01 challenges to this namespace.
+    # Allow traffic from the shared Gateway's pods (cluster_base/gateway_istio) for proxying
+    # requests.
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: gateway-system
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: ccl-gateway
 
     # Allow prometheus to scrape metrics.
     - from:
