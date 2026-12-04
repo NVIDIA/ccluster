@@ -636,30 +636,35 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Expect(err.Error()).To(ContainSubstring("component names must be unique"))
 		})
 
-		It("should cap the CCLComponentSet name and each component name at 25 characters", func() {
-			createWith := func(name, component string) error {
+		It("should reject a name too long to be a label value", func() {
+			err := k8sClient.Create(ctx, &cclusternvidiacomv1alpha1.CCLComponentSet{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      strings.Repeat("a", 64),
+					Namespace: namespace,
+				},
+				Spec: cclusternvidiacomv1alpha1.CCLComponentSetSpec{Components: components()},
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("at most 63 characters"))
+		})
+
+		It("should cap each component name at 25 characters", func() {
+			createWith := func(component string) error {
 				return k8sClient.Create(ctx, &cclusternvidiacomv1alpha1.CCLComponentSet{
-					ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+					ObjectMeta: metav1.ObjectMeta{Name: componentSetName, Namespace: namespace},
 					Spec: cclusternvidiacomv1alpha1.CCLComponentSetSpec{
 						Components: []cclusternvidiacomv1alpha1.ComponentSpec{onPlaneA(component)},
 					},
 				}, client.DryRunAll)
 			}
 
-			By("rejecting a 26-character CCLComponentSet name")
-			err := createWith(strings.Repeat("a", 26), "k")
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("name must be at most 25 characters"))
-
-			By("rejecting a 26-character component name")
-			err = createWith(componentSetName, strings.Repeat("k", 26))
+			By("rejecting 26 characters")
+			err := createWith(strings.Repeat("k", 26))
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("spec.components[0].name"))
 
-			By("accepting 25 characters for both, an Application name within Helm's 53")
-			name, component := strings.Repeat("a", 25), strings.Repeat("k", 25)
-			Expect(len(applicationName(name, component))).To(BeNumerically("<=", 53))
-			Expect(createWith(name, component)).To(Succeed())
+			By("accepting 25")
+			Expect(createWith(strings.Repeat("k", 25))).To(Succeed())
 		})
 
 		// The controller survives an empty spec too, since it writes at most as many

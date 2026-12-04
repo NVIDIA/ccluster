@@ -48,9 +48,9 @@ type ComponentEntry struct {
 // +kubebuilder:title=ComponentSpec
 type ComponentSpec struct {
 	// name identifies the component within this CCLComponentSet. It is templated into
-	// the generated Argo CD Application's name, so it has to be DNS-1123. That name,
-	// <CCLComponentSet name>-<name>, is also the Helm release name, which Helm caps at
-	// 53 characters, so this name and the CCLComponentSet's are capped at 25 each.
+	// the generated Argo CD Application's name, so it has to be DNS-1123. It is also the
+	// Helm release name. Charts start their object names with it, and those names must
+	// fit in 63 characters, so it is capped at 25 to leave room for the rest.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=25
@@ -287,7 +287,7 @@ type ComponentSyncStatus struct {
 // +kubebuilder:printcolumn:name="Applied",type=string,JSONPath=`.status.conditions[?(@.type=="ComponentsApplied")].status`
 // +kubebuilder:printcolumn:name="Progress",type=string,JSONPath=`.status.conditions[?(@.type=="Progressing")].reason`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 25",message="name must be at most 25 characters, because <name>-<component name> is a Helm release name, which Helm caps at 53"
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63",message="name must be at most 63 characters, because it is used as a label value on the generated Argo CD Applications"
 
 // CCLComponentSet is the Schema for the cclcomponentsets API.
 //

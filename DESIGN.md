@@ -629,22 +629,22 @@ bought API-server rejection at the cost of putting every chart's schema into the
 changing one becomes a schema migration. Given §6's experience with a 600KB CRD, that trade
 was not worth making yet.
 
-CEL validation enforces unique component names and at most 50 components. It also caps
-`metadata.name` at 25 characters, and the schema caps each component name at 25:
+CEL validation enforces unique component names, at most 50 components, and
+`metadata.name` ≤ 63 characters — the name is used as a label value on the generated
+Applications.
 
-- The builder sets no `releaseName`, so Argo CD uses the Application name,
-  `{componentSet}-{component}`, as the Helm release name.
-- Helm rejects a release name longer than 53 characters. Argo CD then reports
-  `ComparisonError`, and the `CCLComponentSet` never becomes healthy.
-- 25 + 1 + 25 is 51, so every Application name fits. A set name of 25 also fits the 63
-  characters of a label value; the generated Applications carry it as a label.
-- Either cap can grow while the two add up to at most 52.
-- Lowering a cap hits objects already stored. The set name rule sits at the root, and
-  every write changes the root, so it is not ratcheted: a set with a longer name refuses
-  every write, the operator's status and finalizer writes included. A longer component
-  name passes status and finalizer writes, because `maxLength` is ratcheted while
-  `components` is unchanged. `components` is an atomic list, so any edit to it is
-  refused until that component is renamed.
+The schema caps each component name at 25 characters:
+
+- The component name is the Helm release name (see the generated Application, below).
+  Charts start their object names with it, and a name such as a Service's must fit in
+  63 characters.
+- `dynamo_platform`'s `dynamo-operator` subchart adds 32 characters to name its webhook
+  Service, so 25 leaves room. 25 is also under the 53 characters Helm allows a release
+  name; past that, Argo CD reports `ComparisonError` and the component never syncs.
+- Lowering the cap hits objects already stored. A longer component name passes status
+  and finalizer writes, because `maxLength` is ratcheted while `components` is
+  unchanged. `components` is an atomic list, so any edit to it is refused until that
+  component is renamed.
 
 Ordering is **positional** rather than a `dependsOn` graph because nothing yet needs to
 express one. If that changes, the existing list order remains a valid topological order, so
