@@ -97,6 +97,36 @@ func TestValidateBaseDomain(t *testing.T) {
 	}
 }
 
+func TestValidateCatalogImageTag(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{name: "unset", value: ""},
+		{name: "release", value: "0.1.0"},
+		{name: "release candidate", value: "0.1.0-rc.1"},
+		{name: "commit", value: "ff1662419cc2"},
+		{name: "dirty commit", value: "ff1662419cc2-dirty"},
+		{name: "longest", value: strings.Repeat("a", 128)},
+		{name: "too long", value: strings.Repeat("a", 129), wantErr: true},
+		{name: "leading dot", value: ".1", wantErr: true},
+		{name: "leading dash", value: "-1", wantErr: true},
+		{name: "with a repository", value: "ghcr.io/x:1", wantErr: true},
+		{name: "digest", value: "sha256:abc", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateCatalogImageTag(tc.value)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v, want error: %v", err, tc.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "--catalog-image-tag") {
+				t.Errorf("error %q does not name --catalog-image-tag", err)
+			}
+		})
+	}
+}
+
 func TestDefaultFlagsFromEnv(t *testing.T) {
 	newFlags := func() (*flag.FlagSet, *string, *int, *time.Duration, *string) {
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)

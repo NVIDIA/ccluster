@@ -81,13 +81,16 @@ The root `VERSION` file is the committed release version. A release PR changes i
 with the changelog; the release workflow stamps artifacts from its tag and
 `make check-version` checks that the two agree. Operator `Chart.yaml` versions stay
 `0.0.0-dev`, and `python/pyproject.toml` stays `0.0.0.dev0` in the committed tree.
-The exception is `compute_deployment`'s default `sshInjectorImage`: catalogs are read
-from git, so the release PR writes the launcher tag into its `values.yaml` next to
-`VERSION`, and a test fails when the two differ.
+Catalog charts name no version either. Argo CD renders them from git, where nothing can
+be stamped, so the cp operator passes the image tag to every chart as
+`global.ccluster.imageTag`, from its `--catalog-image-tag`. The packaged cp chart sets
+that flag next to `--catalog-revision`, and `compute_deployment` pulls
+`ccluster-compute-ssh` at that tag.
 
 - Every merge to `main` runs `main.yml`, publishing all three images as `:<sha>` and charts as
   `<next>-dev.<sha>`, where `next` is the committed version with its patch incremented.
-  The packaged chart points at that image hash and catalog commit. The same run publishes
+  The packaged chart points at that image hash and catalog commit, and passes the hash
+  to catalog charts as their image tag. The same run publishes
   `ccluster-py==<next>.dev<N>` to PyPI, where `N` is `git rev-list --count <sha>`: PEP 440
   has no room for a hash and PyPI rejects local versions. `main` is squash-merged and
   linear, so `N` grows with every merge and names one commit. The job checks out the full

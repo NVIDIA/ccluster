@@ -44,9 +44,10 @@ func writeValues(t *testing.T, content string) string {
 	return path
 }
 
-// renderChart runs helm template on chart with the values files, later files winning,
-// and returns the rendered objects.
-func renderChart(t *testing.T, helm, chart string, valueFiles ...string) []map[string]any {
+// helmTemplate runs helm template on chart with the image tag the cp operator sets on
+// every chart, then the values files, later files winning, and returns its output. When
+// helm fails, the error is an *exec.ExitError holding its stderr.
+func helmTemplate(t *testing.T, helm, chart string, valueFiles ...string) ([]byte, error) {
 	t.Helper()
 	// go test caches a result by the files the test process reads, and helm reads the
 	// chart in its own process. Stat every chart file so an edited template reruns.
@@ -58,11 +59,20 @@ func renderChart(t *testing.T, helm, chart string, valueFiles ...string) []map[s
 	}); err != nil {
 		t.Fatal(err)
 	}
-	args := append(make([]string, 0, 5+2*len(valueFiles)), "template", "ci", chart, "--namespace", "ccluster-ci")
-	for _, file := range valueFiles {
+	// A values file rather than --set-string, which would beat a caller's file that clears it.
+	operator := writeValues(t, `global: {ccluster: {imageTag: ci}}`)
+	files := append([]string{operator}, valueFiles...)
+	args := append(make([]string, 0, 5+2*len(files)), "template", "ci", chart, "--namespace", "ccluster-ci")
+	for _, file := range files {
 		args = append(args, "--values", file)
 	}
-	out, err := exec.CommandContext(t.Context(), helm, args...).Output()
+	return exec.CommandContext(t.Context(), helm, args...).Output()
+}
+
+// renderChart runs helmTemplate and returns the rendered objects.
+func renderChart(t *testing.T, helm, chart string, valueFiles ...string) []map[string]any {
+	t.Helper()
+	out, err := helmTemplate(t, helm, chart, valueFiles...)
 	if err != nil {
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			t.Fatalf("helm template %s: %v\n%s", chart, err, exitErr.Stderr)
