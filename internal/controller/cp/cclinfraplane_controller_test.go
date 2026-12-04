@@ -719,7 +719,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			createSecret(credentials)
 			initial := settle()
 			source := getCredentials()
-			source.Data["server"] = []byte("https://rotated.example.com:6443")
+			source.Data[argocdv1alpha1.ClusterSecretServerKey] = []byte("https://rotated.example.com:6443")
 			Expect(k8sClient.Update(ctx, source)).To(Succeed())
 			Expect(source.ResourceVersion).NotTo(Equal(initial.Status.ObservedCredentialsResourceVersion))
 
@@ -744,7 +744,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			expectClusterConfigApplied(live, metav1.ConditionTrue, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonApplied)
 
 			source := getCredentials()
-			source.Data["server"] = []byte("https://rotated.example.com:6443")
+			source.Data[argocdv1alpha1.ClusterSecretServerKey] = []byte("https://rotated.example.com:6443")
 			Expect(k8sClient.Update(ctx, source)).To(Succeed())
 			Expect(source.ResourceVersion).NotTo(Equal(live.Status.ObservedCredentialsResourceVersion))
 			err := reconciler.patchStatus(ctx, stale, nil, source.ResourceVersion, previousFailure)
@@ -1096,8 +1096,8 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				})
 				Expect(err).NotTo(HaveOccurred())
 				createSecret(map[string]string{
-					"server": envCfg.Host,
-					"config": string(configJSON),
+					argocdv1alpha1.ClusterSecretServerKey: envCfg.Host,
+					argocdv1alpha1.ClusterSecretConfigKey: string(configJSON),
 				})
 
 				infraPlane := settle()
@@ -1704,7 +1704,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				reconciler.DNSEnabled = false
 				settle()
 
-				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 
 				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonDNSDisabled)
 				Expect(dnsEndpointExists()).To(BeFalse())
@@ -1713,7 +1713,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			It("should delete the DNSEndpoint written earlier, without reading it from the cache, once DNS publishing is off", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 				Expect(dnsEndpointExists()).To(BeTrue())
 
 				By("restarting the operator without --dns-enabled")
@@ -1737,7 +1737,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			It("should delete the DNSEndpoint with DNS publishing off while the plane is unavailable", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 				Expect(dnsEndpointExists()).To(BeTrue())
 
 				By("deleting the credentials Secret and turning DNS publishing off")

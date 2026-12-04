@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
+	argocdv1alpha1 "github.com/NVIDIA/ccluster/internal/api/argocd/v1alpha1"
 	"github.com/NVIDIA/ccluster/pkg/cclclient"
 	"github.com/NVIDIA/ccluster/pkg/client/clientset/versioned"
 )
@@ -374,13 +375,13 @@ func TestRegisterAgainRejectsStaleSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	plane, err := client.ApplyInfraPlane(ctx, cclclient.InfraPlaneOptions{
-		Name: "edge-1", Server: "https://old-edge:6443",
+		Name: planeName, Server: "https://old-edge:6443",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	secret, err := kubeClient.CoreV1().Secrets(namespace).
-		Get(ctx, cclclient.CredentialsSecretName("edge-1"), metav1.GetOptions{})
+		Get(ctx, cclclient.CredentialsSecretName(planeName), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +393,7 @@ func TestRegisterAgainRejectsStaleSuccess(t *testing.T) {
 	}
 	// Hold the old success in status for every poll of the new registration.
 	clusterConfigTimeout = 100 * time.Millisecond
-	_, err = run(t, "register", "edge-1", "-n", namespace, "--infra-plane", "ip")
+	_, err = run(t, "register", planeName, "-n", namespace, "--infra-plane", "ip")
 	for _, want := range []string{
 		"has not reported ClusterConfigApplied for the submitted credentials",
 		"An older control-plane operator or CCLInfraPlane CRD",
@@ -743,7 +744,8 @@ func reportClusterConfig(t *testing.T, namespace string, condition func(server s
 			if err != nil {
 				continue
 			}
-			changed := apimeta.SetStatusCondition(&plane.Status.Conditions, condition(string(credentials.Data["server"])))
+			changed := apimeta.SetStatusCondition(&plane.Status.Conditions,
+				condition(string(credentials.Data[argocdv1alpha1.ClusterSecretServerKey])))
 			if !changed && plane.Status.ObservedCredentialsResourceVersion == credentials.ResourceVersion {
 				continue
 			}
@@ -814,10 +816,10 @@ func credentialsConfig(t *testing.T, namespace string) credentials {
 		t.Fatal(err)
 	}
 	var config cclclient.ClusterConfig
-	if err := yaml.Unmarshal(secret.Data["config"], &config); err != nil {
+	if err := yaml.Unmarshal(secret.Data[argocdv1alpha1.ClusterSecretConfigKey], &config); err != nil {
 		t.Fatal(err)
 	}
-	return credentials{server: string(secret.Data["server"]), config: config}
+	return credentials{server: string(secret.Data[argocdv1alpha1.ClusterSecretServerKey]), config: config}
 }
 
 // run executes ccluster with args and returns what it printed.
