@@ -19,7 +19,9 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apiregistrationv1 "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -194,4 +196,62 @@ func verifyWebhookClient(ctx context.Context, r client.Reader, cc admissionregis
 		return nil
 	}
 	return VerifyServiceReady(ctx, r, cc.Service.Namespace, cc.Service.Name)
+}
+
+// VerifyConditionCurrent is a building block for a chart's Verify function: it returns
+// nil when conditions hold conditionType with status True, set for generation, the
+// object's current metadata.generation, and otherwise an error naming what, such as
+// "KAI Config kai-config", and why the condition does not count. Use it for a
+// component whose operator reports its own health in a standard metav1.Condition on a
+// custom resource, such as KAI's Available.
+//
+// A condition whose observedGeneration is set and lower than generation was written for
+// an earlier spec, such as before an upgrade its operator has not yet reconciled, and
+// fails whatever its status. An unset observedGeneration is not held against it.
+//
+// The condition is stored status: it says what the component's operator last saw, and
+// stays as it was if that operator stops. Check the operator's source for what the
+// condition covers before relying on it.
+func VerifyConditionCurrent(what string, generation int64, conditions []metav1.Condition, conditionType string) error {
+	c := meta.FindStatusCondition(conditions, conditionType)
+	switch {
+	case c == nil:
+		return fmt.Errorf("%s does not report %s", what, conditionType)
+	case c.ObservedGeneration != 0 && c.ObservedGeneration < generation:
+		return fmt.Errorf("%s reports %s for generation %d, not the current %d",
+			what, conditionType, c.ObservedGeneration, generation)
+	case c.Status != metav1.ConditionTrue:
+		return fmt.Errorf("%s is not %s: %s: %s", what, conditionType, c.Reason, c.Message)
+	}
+	return nil
+}
+
+// VerifyAPIServiceAvailable is a building block for a chart's Verify function: it returns
+// nil when the APIService name, such as "v1beta1.metrics.k8s.io", exists and is
+// Available, and otherwise an error saying it is missing or giving the aggregator's
+// reason. The API server's aggregator sets Available only once the Service behind the
+// APIService answers discovery, so Available means the API is served, by whichever
+// server registered it. Use it for a component that provides an aggregated API.
+//
+// r must be able to read apiregistration.k8s.io/v1 APIServices: the ip operator's scheme
+// registers the kind and its ClusterRole grants get, list and watch. A read that fails is
+// returned wrapped, not reported as missing.
+func VerifyAPIServiceAvailable(ctx context.Context, r client.Reader, name string) error {
+	var svc apiregistrationv1.APIService
+	if err := r.Get(ctx, client.ObjectKey{Name: name}, &svc); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("APIService %s not found", name)
+		}
+		return fmt.Errorf("reading APIService %s: %w", name, err)
+	}
+	for _, c := range svc.Status.Conditions {
+		if c.Type != apiregistrationv1.Available {
+			continue
+		}
+		if c.Status == apiregistrationv1.ConditionTrue {
+			return nil
+		}
+		return fmt.Errorf("APIService %s not available: %s: %s", name, c.Reason, c.Message)
+	}
+	return fmt.Errorf("APIService %s not available", name)
 }

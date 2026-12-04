@@ -70,8 +70,9 @@ The control plane is the one saved by ccluster init. On the infra plane, named b
 cluster-admin, and reads its long-lived token. On the control plane, applies the Secret
 NAME-credentials carrying that token and the cluster CA, and the CCLInfraPlane NAME
 pointing at it. The control-plane operator derives the cluster's domain,
-NAME.NAMESPACE.<base domain>, and writes it to the infra plane's CCLClusterConfig.
-Re-running reuses the same token.
+NAME.NAMESPACE.<base domain>, and writes it to the infra plane's CCLClusterConfig, so
+NAME must be a DNS label. The control plane checks the CCLInfraPlane first, so a NAME it
+refuses creates nothing on the infra plane. Re-running reuses the same token.
 
 register waits for ClusterConfigApplied=True for the submitted credentials, then prints
 the domain. After two minutes it reports the result for those credentials, or says the
@@ -113,6 +114,15 @@ func runRegister(ctx context.Context, out io.Writer, name string, opts registerO
 		return err
 	}
 
+	// The API server checks the plane, NAME included, before anything is created on the
+	// infra plane, so a plane it would refuse leaves no cluster-admin token behind.
+	if err := client.EnsureNamespace(ctx); err != nil {
+		return apiError(err)
+	}
+	if err := client.CheckInfraPlane(ctx, name); err != nil {
+		return apiError(err)
+	}
+
 	infra, err := kubernetes.NewForConfig(infraConfig)
 	if err != nil {
 		return err
@@ -126,9 +136,6 @@ func runRegister(ctx context.Context, out io.Writer, name string, opts registerO
 		server = infraConfig.Host
 	}
 
-	if err := client.EnsureNamespace(ctx); err != nil {
-		return apiError(err)
-	}
 	plane, credentialsVersion, err := client.ApplyInfraPlaneWithCredentialsVersion(ctx, cclclient.InfraPlaneOptions{
 		Name:        name,
 		Server:      server,
@@ -138,10 +145,6 @@ func runRegister(ctx context.Context, out io.Writer, name string, opts registerO
 	})
 	if err != nil {
 		return apiError(err)
-	}
-	if credentialsVersion == "" {
-		return fmt.Errorf("CCLInfraPlane %s/%s is applied, but the credentials Secret apply returned no resourceVersion",
-			plane.Namespace, plane.Name)
 	}
 	_, _ = fmt.Fprintf(out, "Applied CCLInfraPlane %s/%s for %s; waiting for the control plane to reach the cluster\n",
 		plane.Namespace, plane.Name, server)
@@ -187,19 +190,30 @@ func waitForClusterConfig(
 func clusterConfigError(plane *cclusternvidiacomv1alpha1.CCLInfraPlane, server, credentialsVersion string) error {
 	conditionType := cclusternvidiacomv1alpha1.CCLInfraPlaneConditionClusterConfigApplied
 	condition := apimeta.FindStatusCondition(plane.Status.Conditions, conditionType)
+	prefix := fmt.Sprintf("CCLInfraPlane %s/%s is applied, but after %s",
+		plane.Namespace, plane.Name, clusterConfigTimeout)
+	current := plane.Status.ObservedCredentialsResourceVersion == credentialsVersion
+	if !current {
+		available := apimeta.FindStatusCondition(plane.Status.Conditions,
+			cclusternvidiacomv1alpha1.CCLInfraPlaneConditionAvailable)
+		if available != nil && available.Status == metav1.ConditionFalse {
+			return fmt.Errorf("%s Available is False (%s): %s", prefix, available.Reason, available.Message)
+		}
+	}
+	if condition != nil && current {
+		return fmt.Errorf("%s %s is %s (%s): %s; "+
+			"if the control plane cannot reach %s, run register again with --server set to an address it can reach",
+			prefix, conditionType, condition.Status, condition.Reason, condition.Message, server)
+	}
+	detail := fmt.Sprintf("the control plane has not reported %s for the submitted credentials.", conditionType)
 	if condition == nil {
-		return fmt.Errorf("CCLInfraPlane %s/%s is applied, but after %s it has no %s condition; "+
-			"is the ccluster-cp operator running?",
-			plane.Namespace, plane.Name, clusterConfigTimeout, conditionType)
+		detail = fmt.Sprintf("it has no %s condition; is the ccluster-cp operator running?", conditionType)
 	}
-	if plane.Status.ObservedCredentialsResourceVersion != credentialsVersion {
-		return fmt.Errorf("CCLInfraPlane %s/%s is applied, but after %s the control plane has not reported %s for the submitted credentials",
-			plane.Namespace, plane.Name, clusterConfigTimeout, conditionType)
+	if !current {
+		detail += " An older control-plane operator or CCLInfraPlane CRD may omit the credentials version, " +
+			"or another write may have superseded the credentials Secret."
 	}
-	return fmt.Errorf("CCLInfraPlane %s/%s is applied, but after %s %s is %s (%s): %s; "+
-		"if the control plane cannot reach %s, run register again with --server set to an address it can reach",
-		plane.Namespace, plane.Name, clusterConfigTimeout,
-		conditionType, condition.Status, condition.Reason, condition.Message, server)
+	return fmt.Errorf("%s %s", prefix, detail)
 }
 
 // clusterAdminToken creates the cluster-admin ServiceAccount and its token Secret, and

@@ -65,9 +65,11 @@ deploy through Helm.
 
 - `Chart.yaml` and `values.yaml` are preserved. They hold dependencies and the pinned
   `fullnameOverride` values `ccluster-cp` / `ccluster-ip`, which tests and recipes use.
-- `charts/ip/chart/values.schema.json` is hand-written and preserved too. It rejects
+- Each chart's `values.schema.json` is hand-written and preserved too. The ip one rejects
   `rbac.namespaced: true`: the plugin renders every role as a namespaced `Role` under
   that value, and a `Role` cannot grant access to the cluster-scoped `CCLClusterConfig`.
+  The cp one requires `external-dns.extraArgs` to be a map: Helm cannot merge a list
+  into the chart's map of flags, so a list would drop `txt-wildcard-replacement`.
 - `templates/` is deleted and rebuilt on every run, including helpers and notes.
   Additional hand-written resources belong in a separate chart. The chart `.helmignore`
   is generated too.
@@ -398,6 +400,16 @@ Helm refuses existing CRDs without its ownership labels and annotations. To adop
 without deleting CRs, run `make helm-adopt-crds-cp`, then deploy. `make install` is for
 the host-manager loop with `make run-cp`, where no chart is installed.
 
+`make deploy-ip` has the same requirement: if `make install` has already applied the CRDs
+to the infra-plane cluster, run `make helm-adopt-crds-ip` there first, then deploy.
+
+`make install` applies every CRD in `config/crd`, which includes `CCLClusterConfig` even
+though only the ip chart ships it. Each adoption target therefore hands over only the CRDs
+its own chart ships: `make helm-adopt-crds-cp` adopts the cp chart's `CCLComponentSet` and
+`CCLInfraPlane`, and `make helm-adopt-crds-ip` adopts the ip chart's `CCLClusterConfig`.
+Run the cp target against the control-plane cluster's context and the ip target against the
+infra-plane cluster's context.
+
 `make deploy-cp ARGOCD=false` skips the dependency when Argo CD already exists or is
 intentionally absent. The operator looks for Argo CD in its own namespace unless
 `--argocd-namespace` is set: pass an existing Argo CD's namespace as `ARGOCD_NAMESPACE`.
@@ -429,8 +441,9 @@ the cp operator's required `--base-domain`. `make deploy-cp` and `make run-cp` p
 `BASE_DOMAIN`, `example.com` by default; set it once per control plane, since changing it
 moves every plane's domain (DESIGN.md §3).
 
-The operator always writes a DNSEndpoint per CCLInfraPlane; without
-external-dns nothing publishes it (`DNSReady=False/DNSEndpointCRDMissing`). To publish
+The operator writes a DNSEndpoint per CCLInfraPlane only with `--dns-enabled`
+(`CCLUSTER_DNS_ENABLED`); without it, it writes none, deletes those it wrote, and reports
+`DNSReady=False/DNSDisabled`. To publish
 `*.<lb>.<domain>` for each CCLInfraPlane, pointing at its LoadBalancers labelled
 `ccluster.nvidia.com/loadbalancer: <lb>` (`*.nginx.<domain>` at its ingress; DESIGN.md §3):
 
@@ -443,6 +456,8 @@ external-dns nothing publishes it (`DNSReady=False/DNSEndpointCRDMissing`). To p
 
    ```yaml
    # dns-values.yaml
+   # provider, zones and credentials only when using make deploy-cp DNS=true: make always
+   # sets txtOwnerId via --set-string (see step 3).
    external-dns:
      provider:
        name: aws
@@ -453,10 +468,19 @@ external-dns nothing publishes it (`DNSReady=False/DNSEndpointCRDMissing`). To p
          eks.amazonaws.com/role-arn: arn:aws:iam::<account>:role/<external-dns role>
    ```
 
-3. Deploy with external-dns, which `DNS=true` turns on (`external-dns.enabled=true`):
+3. Deploy with external-dns and the operator's DNSEndpoints, which `DNS=true` turns on
+   together (`external-dns.enabled=true` and `manager.envOverrides.CCLUSTER_DNS_ENABLED=true`).
+   With `DNS=true`, `make deploy-cp` always passes
+   `--set-string external-dns.txtOwnerId=$(EXTERNAL_DNS_TXT_OWNER_ID)`, which overrides
+   any `txtOwnerId` in `-f` values files. Default `EXTERNAL_DNS_TXT_OWNER_ID` is
+   `ccluster-cp`, matching existing ownership records when this is the only control plane
+   in those zones. A second control plane sharing the same zones needs a different ID:
 
    ```bash
    make deploy-cp KUBE_CONTEXT_CP=<context> BASE_DOMAIN=planes.example.com DNS=true \
+     HELM_ARGS='-f dns-values.yaml'
+   EXTERNAL_DNS_TXT_OWNER_ID=ccluster-cp-<cluster> \
+     make deploy-cp KUBE_CONTEXT_CP=<context> BASE_DOMAIN=planes.example.com DNS=true \
      HELM_ARGS='-f dns-values.yaml'
    ```
 
@@ -475,8 +499,9 @@ external-dns nothing publishes it (`DNSReady=False/DNSEndpointCRDMissing`). To p
 
 The operator writes the DNSEndpoints into its own namespace, which the chart's external-dns
 reads. `--dns-endpoint-namespace` moves them for an external-dns installed elsewhere, which
-should then read only that namespace; `make run-cp`, which has no namespace of its own,
-passes the cp chart's (`HELM_NAMESPACE_CP`).
+should then read only that namespace, with `CCLUSTER_DNS_ENABLED=true` set on its own;
+`make run-cp`, which has no namespace of its own, passes the cp chart's
+(`HELM_NAMESPACE_CP`), and `--dns-enabled` with `DNS=true`.
 
 external-dns's Route53 policy, scoped by name with `planes.example.com` standing for your
 base domain:

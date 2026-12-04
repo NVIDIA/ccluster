@@ -127,6 +127,7 @@ class FakeCCLClient:
     instances = []
     reports = []
     credentials_version = "submitted-version"
+    availability = None
 
     def __init__(self, namespace, *, api_client):
         self.namespace = namespace
@@ -158,12 +159,13 @@ class FakeCCLClient:
     def get_infraplane(self, *, name):
         reports = FakeCCLClient.reports
         observed_version, condition = reports.pop(0) if len(reports) > 1 else reports[0]
+        conditions = [c for c in (self.availability, condition) if c is not None]
         return CCLInfraPlane.model_validate({
             "metadata": {"name": name, "namespace": self.namespace},
             "spec": {"clusterCredentialsRef": {"name": f"{name}-credentials"}},
             "status": {
                 "domain": f"{name}.{self.namespace}.example.com",
-                "conditions": [condition] if condition else None,
+                "conditions": conditions or None,
                 "observedCredentialsResourceVersion": observed_version,
             },
         })
@@ -391,6 +393,23 @@ def test_register_again_rejects_stale_success(infra, monkeypatch, observed_versi
     result = invoke("register", "edge-1", "-n", "tenant-a", "-ip", "ip")
     assert result.exit_code == 1, result.output
     assert "has not reported ClusterConfigApplied for the submitted credentials" in result.output
+    assert "An older control-plane operator or CCLInfraPlane CRD" in result.output
+    assert "another write may have superseded the credentials Secret" in result.output
+
+
+def test_register_reports_why_the_plane_is_unavailable(infra, monkeypatch):
+    FakeCCLClient.reports = [(None, None)]
+    monkeypatch.setattr(FakeCCLClient, "availability", {
+        "type": "Available",
+        "status": "False",
+        "reason": "ProjectConflict",
+        "message": "AppProject belongs to another namespace",
+        "lastTransitionTime": "2026-01-01T00:00:00Z",
+    })
+    monkeypatch.setattr(cli, "_CLUSTER_CONFIG_TIMEOUT_SECONDS", 0)
+    result = invoke("register", "edge-1", "-n", "tenant-a", "-ip", "ip")
+    assert result.exit_code == 1, result.output
+    assert "Available is False (ProjectConflict): AppProject belongs to another namespace" in result.output
 
 
 def test_register_again_waits_for_success_for_the_submitted_version(infra):
@@ -401,13 +420,6 @@ def test_register_again_waits_for_success_for_the_submitted_version(infra):
     result = invoke("register", "edge-1", "-n", "tenant-a", "-ip", "ip")
     assert result.exit_code == 0, result.output
     assert FakeCCLClient.reports == [(FakeCCLClient.credentials_version, APPLIED)]
-
-
-def test_register_fails_when_the_apply_returns_no_credentials_version(infra, monkeypatch):
-    monkeypatch.setattr(FakeCCLClient, "credentials_version", "")
-    result = invoke("register", "edge-1", "-n", "tenant-a", "-ip", "ip")
-    assert result.exit_code == 1, result.output
-    assert "the credentials Secret apply returned no resourceVersion" in result.output
 
 
 def test_register_fails_when_token_never_arrives(infra):

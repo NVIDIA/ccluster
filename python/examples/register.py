@@ -54,8 +54,6 @@ def main() -> None:
         bearer_token=args.token_file.read_text().strip() if args.token_file else None,
         ca_cert=args.ca_file.read_bytes() if args.ca_file else None,
     )
-    if not credentials_version:
-        raise RuntimeError("the credentials Secret apply returned no resourceVersion")
 
     # Wait for the control plane to confirm the credentials this call applied.
     print(f"registered {args.namespace}/{args.name}; waiting for the control plane to reach it")

@@ -80,7 +80,7 @@ Infra-plane clusters run no Argo CD of their own. The ip chart has no dependenci
 | `ccluster-ip-operator` | Runs in each infra-plane cluster. Runs every `catalogs/cluster_base` component's Verifier against the `CCLClusterConfig` singleton (§3a). Installs nothing. |
 | Argo CD | Control-plane cluster only. Does every install, upgrade and uninstall. |
 | external-dns | Control-plane cluster only, optional. Publishes the `DNSEndpoint`s the operator writes into the DNS zones the user created (§3). Infra planes run no external-dns: Ingress hosts resolve through each plane's wildcard records, and a `compute_deployment`'s SSH Service gets no DNS name until #221. |
-| `catalogs/` | The Helm chart catalog, in this Git repository. `catalogs/cluster_base/<component>` holds the 16 platform components, `catalogs/deployments/<chart>` the four tenant workload charts, `catalogs/resources/<chart>` the GPU quota queues and tenant volumes they use, and `catalogs/namespace_base` the tenant namespace baseline, each paired with a Go package describing that chart's values (§4). `catalogs/deployments/compute_deployment` also holds the source of the compute-ssh launcher image its pods run. |
+| `catalogs/` | The Helm chart catalog, in this Git repository. `catalogs/cluster_base/<component>` holds the 18 platform components, `catalogs/deployments/<chart>` the four tenant workload charts, `catalogs/resources/<chart>` the GPU quota queues and tenant volumes they use, and `catalogs/namespace_base` the tenant namespace baseline, each paired with a Go package describing that chart's values (§4). `catalogs/deployments/compute_deployment` also holds the source of the compute-ssh launcher image its pods run. |
 | `charts/{cp,ip}/chart` | How the operators themselves are deployed. Unrelated to `catalogs/`. |
 
 The two operators are separate binaries from one Go module because they run in **different
@@ -231,8 +231,8 @@ status can be read back into the `CCLInfraPlane` straight from the cluster rathe
 through argocd-server and polling. The cost is in the credentials it can use, below.
 
 It connects with the **same credentials Secret Argo CD uses**, read the way Argo CD reads it
-(`internal/remote`): `server`, and `config`'s `bearerToken`, basic auth or
-`tlsClientConfig`. A Secret with no `server`, or `https://kubernetes.default.svc` with no
+(`internal/remote`): `server`, and `config`'s `bearerToken`, basic auth, `tlsClientConfig` or
+`proxyUrl`. A Secret with no `server`, or `https://kubernetes.default.svc` with no
 credentials, registers the operator's own cluster, so the operator uses its own
 ServiceAccount — which is why the cp role grants `cclclusterconfigs`. Exec plugins and AWS
 IAM (`execProviderConfig`, `awsAuthConfig`) need binaries or a cloud identity only Argo CD's
@@ -314,7 +314,8 @@ chose `nginx`, so `*.nginx.<domain>` is the cluster's ingress and every Ingress 
 under it resolves to it. The `inference_deployment` and
 `dynamo_deployment` charts, given the plane's domain, put their Ingress at
 `<name>.nginx.<domain>`. The host leaves out the namespace, so deployments on one plane
-need distinct names; nothing yet enforces it. Naming the record after the label, rather
+need distinct names; nothing yet enforces it. The shared Gateway from `gateway_istio`
+chose `gateway`, so `*.gateway.<domain>` resolves to it. Naming the record after the label, rather
 than claiming all of `*.<domain>` for one LoadBalancer, lets any chart expose another under
 its own name with no operator change. The work is split three ways:
 
@@ -364,9 +365,17 @@ stays while the plane cannot be reached.
   another plane's A record wins over. external-dns only logs these
   ([#174](https://github.com/NVIDIA/ccluster/issues/174)).
 
-The operator writes the `DNSEndpoint` whether or not external-dns is installed. Without its
-CRD the write fails, which is reported and retried on the resync rather than every minute,
-since it is the steady state of a control plane that publishes no DNS.
+The operator writes `DNSEndpoint`s only with `--dns-enabled` (`CCLUSTER_DNS_ENABLED`, which
+`make deploy-cp DNS=true` sets along with the chart's external-dns). A `DNSEndpoint` is
+published by whichever external-dns reads it, and one started with `--source=crd` and no
+`--namespace` reads every namespace: a control plane already running one for its own
+purposes would have it publish every plane's records, with its credentials and into its
+zones, though nobody turned DNS on. So it is off by default. Off, the operator writes no
+`DNSEndpoint`, deletes any it wrote, whether or not the plane is `Available`, reads them
+only through the API server rather than a cache, and reports `DNSReady=False/DNSDisabled`.
+On, it writes the `DNSEndpoint` whether or not external-dns is installed. Without its CRD the
+write fails, which is reported and retried on the resync rather than every minute, since
+only installing external-dns, and restarting the operator, fixes it.
 
 ### Status
 
@@ -380,7 +389,7 @@ message names the CCLInfraPlane it was created for, if any),
 `AccessDenied` (the cluster answered Unauthorized or Forbidden: the credentials are
 rejected or lack the rights), `ClusterUnreachable` (any other failure to read or write it,
 with the error as the message), `UnsupportedCredentials` or `InvalidCredentials` (`config`
-is not JSON); on any of these the copy in `status.clusterConfig` is the last one taken. It
+is not JSON or carries an invalid `proxyUrl`); on any of these the copy in `status.clusterConfig` is the last one taken. It
 is computed only once `Available` is true, and both are written in one status patch; while
 `Available` is `False` it is `Unknown/NotAvailable`, since nothing keeps the
 `CCLClusterConfig` in line then. `CRDMissing`, `Conflict`, `AccessDenied` and
@@ -397,18 +406,20 @@ does not mean it wrote the records; see the gap above), or `False` with
 `LoadBalancerPending` (the plane reports no LoadBalancer with an address), `Pending`
 (external-dns has not read the current `DNSEndpoint` yet), `InvalidLoadBalancer` (a
 LoadBalancer's name cannot make a record name, or its address is not valid; the others'
-records are still written), `DNSEndpointCRDMissing` (external-dns is not installed) or
-`DNSEndpointConflict` (the name is another plane's), or `Unknown/DNSEndpointError` (writing
-or deleting the `DNSEndpoint` failed, with the error as the message). It is written in the
-same status patch, a `DNSEndpointError` too, so that it does not hold back the other
-conditions or the copy; the error is then returned and retried with backoff. While
-`Available` is `False` the `DNSEndpoint` is neither updated nor withdrawn, so its records
-stay published, and `DNSReady` turns `Unknown` with the reason it had, its message noting
-that the records are kept but not updated.
+records are still written), `DNSEndpointCRDMissing` (external-dns is not installed),
+`DNSEndpointConflict` (the name is another plane's) or `DNSDisabled` (`--dns-enabled` is
+off), or `Unknown/DNSEndpointError` (writing or deleting the `DNSEndpoint` failed, with the
+error as the message). It is written in the same status patch, a `DNSEndpointError` too, so
+that it does not hold back the other conditions or the copy; the error is then returned and
+retried with backoff. While `Available` is `False` the `DNSEndpoint` is neither updated nor
+withdrawn, so its records stay published, and `DNSReady` turns `Unknown` with the reason it
+had, its message noting that the records are kept but not updated. `DNSDisabled` is the
+exception: with DNS off there is nothing to keep, so it holds whatever `Available` says.
 `DNSEndpointCRDMissing` waits for the resync; the rest wait for a watch. The `DNSEndpoint`
-watch exists only if external-dns's CRD did when the operator started (§7), so after
-installing external-dns the operator is restarted; otherwise `Pending` turns `Published`
-only on a later resync, and never with `--infraplane-resync-period=0`.
+watch exists only with `--dns-enabled` and if external-dns's CRD did when the operator
+started (§7), so after installing external-dns the operator is restarted; otherwise
+`Pending` turns `Published` only on a later resync, and never with
+`--infraplane-resync-period=0`.
 
 An error that is retried with backoff, such as a failed read of the credentials Secret or
 write of the mirror or the AppProject, writes no status, so the conditions keep what they
@@ -1021,7 +1032,7 @@ forever despite syncing perfectly well, and since release requires `Healthy` **a
 | --- | --- | --- |
 | `CCLInfraPlane` | `Available` | The namespace's AppProject exists and the cluster Secret has been mirrored into it. Reasons: `ClusterSecretCreated`, `SecretNotFound`, `ClusterSecretConflict`, `ProjectConflict`. |
 | `CCLInfraPlane` | `ClusterConfigApplied` | The infra-plane cluster's `CCLClusterConfig` carries the plane's domain (§3). Reasons: `Applied`, `NotAvailable` (status `Unknown`), `CRDMissing`, `Conflict`, `AccessDenied`, `ClusterUnreachable`, `UnsupportedCredentials`, `InvalidCredentials`. |
-| `CCLInfraPlane` | `DNSReady` | external-dns has read the current `DNSEndpoint` pointing `*.<lb>.<domain>` at each of the plane's labelled LoadBalancers, and every name and address makes a valid record (§3). It does not mean the records were written. Reasons: `Published`, `Pending`, `LoadBalancerPending`, `InvalidLoadBalancer`, `DNSEndpointCRDMissing`, `DNSEndpointConflict`, `DNSEndpointError`. |
+| `CCLInfraPlane` | `DNSReady` | external-dns has read the current `DNSEndpoint` pointing `*.<lb>.<domain>` at each of the plane's labelled LoadBalancers, and every name and address makes a valid record (§3). It does not mean the records were written. Reasons: `Published`, `Pending`, `LoadBalancerPending`, `InvalidLoadBalancer`, `DNSEndpointCRDMissing`, `DNSEndpointConflict`, `DNSEndpointError`, `DNSDisabled`. |
 | `CCLComponentSet` | `Validated` | Every `infraPlaneRef` resolves to a CCLInfraPlane that is `Available` for its current generation. Reasons: `ComponentsAccepted`, `InfraPlaneNotFound`, `InfraPlaneNotReady`. |
 | `CCLComponentSet` | `ComponentsApplied` | The current spec has been written for the components the rollout has reached; the message counts them (§5). Reasons: `ApplicationsCreated`, `ApplicationCRDMissing`, `ApplicationConflict`, `ApplicationFailed`. |
 | `CCLComponentSet` | `Progressing` | `True/WaveSyncing` while the rollout is advancing, with a message naming the component being waited on and whether it waits for Argo CD to sync the spec the operator wrote or for what it deployed to become healthy; `True/WaveSyncFailed` when the last sync of the current spec failed, with Argo CD's message, until a later sync of it succeeds; `True/ComponentRemoving` once every component has finished and the Applications of removed components are being deleted, naming the one being waited on; `True` with the `Validated` reason, such as `InfraPlaneNotFound`, when validation failed and the component being waited on needs the operator to write or delete its Application; `False/RolloutComplete` when every component has synced the current spec and is healthy, and no removed component's Application is left. |
@@ -1059,9 +1070,9 @@ same-namespace Applications garbage collection would defeat the ordered teardown
   the namespace it is named after, so a project deleted or loosened by hand is repaired.
   Through a raw source fed by `internal/remote`, it also watches each infra-plane cluster's
   `CCLClusterConfig` (§3), which is also how a new LoadBalancer address reaches the
-  plane's wildcard records. With external-dns's CRD installed at startup, it watches
-  `DNSEndpoint`s too, mapped back by their annotations, so external-dns reading
-  one, or drift on it, reconciles the plane.
+  plane's wildcard records. With `--dns-enabled` and external-dns's CRD installed at
+  startup, it watches `DNSEndpoint`s too, mapped back by their annotations, so
+  external-dns reading one, or drift on it, reconciles the plane.
 - `CCLComponentSet` watches `CCLInfraPlane`s (so a cluster becoming `Available` releases the
   CCLComponentSets waiting on it) and `Application`s (so a component becoming healthy releases the
   next one). Its own CCLComponentSet events include status updates; see
@@ -1222,9 +1233,9 @@ runs one worker (§3).
 
 - **`dependsOn`.** Ordering is a straight line; there is no dependency graph and no
   parallelism between independent components. This has a concrete cost now that
-  `catalogs/cluster_base` ships a full 16-component order: the legacy Python catalog it was
+  `catalogs/cluster_base` ships a full 18-component order: the legacy Python catalog it was
   taken from gave four of them one sync wave, and those four could have installed
-  concurrently. Here they serialise, so installing the catalog is sixteen sequential
+  concurrently. Here they serialise, so installing the catalog is eighteen sequential
   convergence waits. Dependencies recorded by name on each Application would also order
   removal and teardown correctly after an update that stopped partway, which spec positions
   and wave labels cannot (§5).
@@ -1239,13 +1250,16 @@ runs one worker (§3).
   are still registered with `alwaysVerified` in `verifierregistry.Get()`. The checks that
   exist look for what a component provides: a CRD, a Service with a ready endpoint, an
   admission webhook with an injected CA bundle and a ready Service, an `Available`
-  APIService, or a controller Lease renewed lately. All but the CRD also show that the
-  component's pods run. None checks that a CRD is Established.
+  APIService, a controller Lease renewed lately, a ClusterIssuer that reports Ready, or a
+  KAI Config and SchedulingShards that report Available. All but the CRD, the issuer and
+  KAI also show that the component's pods run; issuer readiness and KAI availability are
+  stored status written by another operator, so they keep reporting what it last saw if
+  it stops. None checks that a CRD is Established.
 - **Per-component verification results.** The `CCLClusterConfig` status reaches the
   `CCLInfraPlane` (§3), but per-component results are not broken out of the `Verified`
   condition's message yet.
 - **No cache scoping.** The manager caches all Secrets cluster-wide, and DNSEndpoints too
-  once external-dns is installed.
+  once external-dns is installed and `--dns-enabled` is on.
 - **Unconfirmed records.** `Published` means only that external-dns read the
   `DNSEndpoint`; a record it then skips or fails to write is reported `Published` all the
   same ([#174](https://github.com/NVIDIA/ccluster/issues/174)).
@@ -1255,7 +1269,9 @@ runs one worker (§3).
 - **More DNS.** Only labelled LoadBalancers get a record, and only the wildcard under their
   name; a Service not labelled, such as a compute deployment's SSH Service, gets none, and
   nothing answers for `<domain>` itself or for names directly under it. Turning DNS off
-  leaves the `DNSEndpoint`s, and so the records, behind.
+  in one upgrade leaves the records behind: the operator deletes its `DNSEndpoint`s, but
+  external-dns may be gone before it withdraws them. Turning `--dns-enabled` off first,
+  and the chart's external-dns once the records are withdrawn, removes them.
 - **More health functions.** Every chart but `job_deployment`, `dynamo_deployment` and
   `compute_deployment` is judged by `catalogs.DefaultHealth` (§7). Not judged yet: an Argo
   Rollouts canary's phase, image pulls in progress, scale to zero, and a PVC of a

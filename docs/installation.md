@@ -83,29 +83,44 @@ The operator then needs a read-only Argo CD account and an API token; see
 
 ### DNS
 
-The operator writes a DNSEndpoint for each registered cluster. It asks for
-`*.<lb>.<cluster domain>` to point at each of the cluster's LoadBalancer Services labelled
-`ccluster.nvidia.com/loadbalancer: <lb>`, such as `*.nginx.<cluster domain>` at its ingress.
-The chart's bundled [external-dns](https://github.com/kubernetes-sigs/external-dns)
-publishes these records. It is disabled by default, and without it nothing is published.
+With `CCLUSTER_DNS_ENABLED=true`, the operator writes a DNSEndpoint for each registered
+cluster. It asks for `*.<lb>.<cluster domain>` to point at each of the cluster's
+LoadBalancer Services labelled `ccluster.nvidia.com/loadbalancer: <lb>`, such as
+`*.nginx.<cluster domain>` at its ingress. The chart's bundled
+[external-dns](https://github.com/kubernetes-sigs/external-dns) publishes these records.
+Both are off by default, and the values file below turns them on together.
 
 Create a DNS zone for the base domain at your DNS provider and delegate it from its parent
 zone. Then put the provider, the zone and the credentials in a values file:
 
 ```yaml
 # dns-values.yaml
+manager:
+  envOverrides:
+    CCLUSTER_DNS_ENABLED: "true"   # the operator writes the DNSEndpoints
 external-dns:
   enabled: true
   provider:
     name: <provider>        # such as aws, azure, google or cloudflare
   domainFilters:
     - planes.example.com    # the base domain
+  txtOwnerId: ccluster-cp-<cluster>  # unique per control plane; see below when upgrading from v0.1.0
   # Credentials, in the form the provider's tutorial gives: for example a ServiceAccount
   # annotation for workload identity, or environment variables from a Secret.
   serviceAccount:
     annotations: {}
   env: []
 ```
+
+`txtOwnerId` is required when external-dns is enabled - Helm rejects the install without
+one. It must be unique among every external-dns that writes one of its zones; with
+`policy: sync` two external-dns sharing an owner ID delete each other's records on every
+sync. Nothing tracks that the value you choose is unique. Upgrading from chart v0.1.0:
+existing ownership records may already use `ccluster-cp`. If this control plane published
+those records and is the only one writing these zones, keep `txtOwnerId: ccluster-cp` so
+external-dns continues to update and delete them. Changing `txtOwnerId` orphans records
+published under the old ID: reclaim them by editing each TXT ownership record's value to
+the new ID, or delete them.
 
 The chart bundles external-dns chart 1.19.0, which runs external-dns v0.19.0. external-dns's
 [tutorials](https://github.com/kubernetes-sigs/external-dns/tree/v0.19.0/docs/tutorials)
@@ -115,9 +130,12 @@ section maps them to chart values. Put those values under `external-dns:`, and a
 `provider.name`, which defaults to `aws`. external-dns runs as the ServiceAccount
 `ccluster-cp-external-dns` in the release namespace; a provider that trusts a ServiceAccount
 by name must trust this one. [Development: DNS and external-dns](development.md#dns-and-external-dns)
-has a Route53 example with IRSA and its IAM policy. The chart already sets `sources`,
-`namespaced` and `txtOwnerId`, so that external-dns publishes only the operator's
-DNSEndpoints and deletes only records it created.
+has a Route53 example with IRSA and its IAM policy. The chart already sets `sources` and
+`namespaced`, so that external-dns publishes only the operator's DNSEndpoints; set
+`txtOwnerId`, which limits deletions to the records it created itself. Give `extraArgs` as
+a map, although the upstream chart also accepts a list: the chart already sets
+`txt-wildcard-replacement` in it, and its schema rejects a list, which would drop that
+flag.
 
 **New install.** Add the values file to the `helm install` above:
 
@@ -151,9 +169,9 @@ misses external-dns reading the DNSEndpoint, and `DNSReady` stays `Pending` unti
 resync, after `CCLUSTER_INFRAPLANE_RESYNC_PERIOD` (default 5m), or for good if that is 0.
 
 **Later upgrades.** Pass `-f dns-values.yaml` to every later `helm upgrade`. Without it the
-upgrade sets `external-dns.enabled` back to `false` and removes external-dns. The records
-already published stay in the zone with nothing updating them, and the `DNS` column can
-still show `True`.
+upgrade turns DNS off: it removes external-dns, and the operator deletes the DNSEndpoints
+and reports `DNSDisabled`. The records already published stay in the zone with nothing
+updating them, since external-dns is gone before it can withdraw them.
 
 **Check.** The `DNS` column turns `True` once external-dns has read a cluster's DNSEndpoint,
 unless a LoadBalancer is invalid:
@@ -165,6 +183,8 @@ kubectl get cclinfraplane -A
 Until then, `kubectl describe cclinfraplane <name> -n <namespace>` gives the `DNSReady`
 reason:
 
+- `DNSDisabled`: `CCLUSTER_DNS_ENABLED` is not `true`, so the operator writes no
+  DNSEndpoint.
 - `LoadBalancerPending`: the cluster has no labelled LoadBalancer with an address yet.
 - `DNSEndpointCRDMissing`: the DNSEndpoint CRD is not installed.
 - `Pending`: external-dns has not read the current DNSEndpoint yet.
@@ -291,9 +311,9 @@ A concurrent registration or a metadata-only update to the credentials Secret ca
 supersede the submitted version before the control plane evaluates it, causing
 `register` to time out.
 
-Upgrade the control-plane operator and the CCLInfraPlane CRD when upgrading the CLI.
-If either is older, `register` can time out waiting for a result tied to the submitted
-credentials version.
+Upgrade the control-plane operator and the CCLInfraPlane CRD before using the new CLI.
+If either predates `status.observedCredentialsResourceVersion`, `register` times out
+waiting for a result tied to the submitted credentials version.
 
 ### Unregister a cluster
 
@@ -309,8 +329,8 @@ registering the cluster again reuses them.
 
 `ccluster list` and `ccluster get` read what is registered and deployed in one control-plane
 namespace. `list` prints the same columns as `kubectl get`; `get` shows one object's
-conditions, and for a component set each component in rollout order with Argo CD's sync
-and message and the health its chart reports. `infraplanes` can be written `infraplane` or
+conditions, and for a component set each component in rollout order with its sync, health
+and message, plus any removed components still being deleted. `infraplanes` can be written `infraplane` or
 `ip`, and `componentsets` `componentset` or `cs`. Add `-o yaml` or `-o json` for the objects
 themselves.
 

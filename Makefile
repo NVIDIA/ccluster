@@ -183,10 +183,11 @@ setup-test-e2e: check-kind-host ## Set up the two Kind clusters for e2e tests if
 # in test/e2e/e2e_test.go upgrades the release to add Argo CD and runs the rest. So the
 # full tier is a strict superset of the quick one.
 E2E_FULL ?= false
-# go test kills the binary after 10m by default. The quick tier fits; the full tier does
-# not once the Argo CD and catalog images are pulled cold, as they are in CI, and the
-# panic that results looks like a hang in the last spec rather than a timeout.
-E2E_TIMEOUT ?= $(if $(filter true,$(E2E_FULL)),50m,20m)
+# go test kills the binary after 10m by default. Neither tier fits once the catalog
+# images are pulled cold, as they are in CI: the quick tier installs cluster_base three
+# times and takes about 20m there, the full tier adds Argo CD. The panic that results
+# looks like a hang in the last spec rather than a timeout.
+E2E_TIMEOUT ?= $(if $(filter true,$(E2E_FULL)),50m,30m)
 
 .PHONY: test-e2e
 test-e2e: setup-test-e2e manifests generate fmt vet ## Run the quick e2e tests (no Argo CD). Set E2E_FULL=true, or use test-e2e-full, to run everything.
@@ -273,7 +274,7 @@ build-cli: generate fmt vet ## Build the ccluster CLI as bin/ccluster.
 .PHONY: run-cp
 run-cp: manifests generate fmt vet ## Run ccluster-cp-operator from your host.
 	go run ./cmd/ccluster-cp-operator --argocd-namespace=$(or $(ARGOCD_NAMESPACE),argocd) \
-		--dns-endpoint-namespace=$(HELM_NAMESPACE_CP) --base-domain=$(BASE_DOMAIN)
+		--dns-endpoint-namespace=$(HELM_NAMESPACE_CP) --dns-enabled=$(DNS) --base-domain=$(BASE_DOMAIN)
 
 .PHONY: run-ip
 run-ip: manifests generate fmt vet ## Run ccluster-ip-operator from your host.
@@ -519,6 +520,8 @@ deploy-cp: helm helm-deps-cp ## Deploy ccluster-cp-operator (and Argo CD) to the
 		--set manager.image.tag=$(word 2,$(subst :, ,$(IMG_CP))) \
 		--set argo-cd.enabled=$(ARGOCD) \
 		--set external-dns.enabled=$(DNS) \
+		--set-string manager.envOverrides.CCLUSTER_DNS_ENABLED=$(DNS) \
+		$(if $(filter true,$(DNS)),--set-string external-dns.txtOwnerId=$(EXTERNAL_DNS_TXT_OWNER_ID)) \
 		--set-string manager.envOverrides.CCLUSTER_CATALOG_REPO_URL=$(CATALOG_REPO_URL) \
 		--set-string manager.envOverrides.CCLUSTER_CATALOG_REVISION=$(CATALOG_REVISION) \
 		--set-string manager.envOverrides.CCLUSTER_BASE_DOMAIN=$(BASE_DOMAIN) \
@@ -586,9 +589,14 @@ ARGOCD_NAMESPACE ?=
 # the bundled argocd-server's Service, so the operator uses its default, argocd-server.
 ARGOCD_SERVER_OVERRIDE = $(if $(filter true,$(ARGOCD)),,--set manager.envOverrides.CCLUSTER_ARGOCD_SERVER_SERVICE=null)
 # Set DNS=true to install the chart's external-dns, which publishes each CCLInfraPlane's
-# wildcard record. Its provider, zones and credentials come through HELM_ARGS, such as
-# `-f dns-values.yaml` (docs/development.md).
+# wildcard record, and to have the operator write the DNSEndpoints for it
+# (--dns-enabled, which run-cp passes too). Its provider, zones and credentials come
+# through HELM_ARGS, such as `-f dns-values.yaml` (docs/development.md).
 DNS ?= false
+# external-dns's TXT owner ID, which the chart requires when DNS=true and which must be
+# unique among every external-dns writing one of its zones: two control planes sharing
+# it delete each other's records. The default suits the single control plane make deploys.
+EXTERNAL_DNS_TXT_OWNER_ID ?= ccluster-cp
 # The cp operator's required base domain, which every CCLInfraPlane's domain is derived
 # under: <name>.<namespace>.<BASE_DOMAIN>. deploy-cp sets it as the chart's
 # CCLUSTER_BASE_DOMAIN, and run-cp as --base-domain. With DNS=true, the
@@ -656,16 +664,48 @@ helm-generate: kubebuilder build-installer-cp build-installer-ip ## Regenerate b
 	"$(KUBEBUILDER)" edit --plugins=helm/v2-alpha --manifests=dist/install-ip.yaml --output-dir=charts/ip
 	"$(KUBEBUILDER)" edit --plugins=helm/v2-alpha --manifests=dist/install-cp.yaml --output-dir=charts/cp
 
+# The CRDs each operator chart ships, read from the checked-in CRD templates.
+# The kubebuilder Helm plugin names each file after the CRD's metadata.name, so
+# the basename (minus .yaml) is the CRD name. Subchart CRDs (Argo CD,
+# external-dns) are never ccluster.nvidia.com and are not adoption targets.
+CP_CRDS := $(patsubst %.yaml,%,$(notdir $(wildcard $(CHART_CP)/templates/crd/*.ccluster.nvidia.com.yaml)))
+IP_CRDS := $(patsubst %.yaml,%,$(notdir $(wildcard $(CHART_IP)/templates/crd/*.ccluster.nvidia.com.yaml)))
+
 .PHONY: helm-adopt-crds-cp
-helm-adopt-crds-cp: ## Hand CRDs installed by `make install` (or the old kustomize deploy-cp) over to the Helm release. Non-destructive; existing CRs are preserved.
-	@names="$$("$(KUBECTL)" get crd -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null \
-		| grep -E 'ccluster\.nvidia\.com$$' || true)"; \
-	if [ -z "$$names" ]; then echo "No unowned ccluster CRDs found; nothing to adopt."; exit 0; fi; \
+helm-adopt-crds-cp: ## Hand CRDs installed by `make install` (or the old kustomize deploy-cp) over to the cp Helm release. Only the cp chart's CRDs are adopted; non-destructive, existing CRs are preserved.
+	@ship="$(CP_CRDS)"; \
+	if [ -z "$$ship" ]; then \
+		echo "error: no cp chart CRDs found under $(CHART_CP)/templates/crd." >&2; \
+		echo "       Expected one <metadata.name>.yaml per CRD; refusing to adopt nothing." >&2; \
+		exit 1; \
+	fi; \
+	unowned="$$("$(KUBECTL)" get crd -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null | sed 's#^customresourcedefinition\.apiextensions\.k8s\.io/##' | grep -E 'ccluster\.nvidia\.com$$' || true)"; \
+	names=""; \
+	for crd in $$unowned; do case " $$ship " in *" $$crd "*) names="$$names crd/$$crd";; esac; done; \
+	if [ -z "$$names" ]; then echo "No unowned cp CRDs found; nothing to adopt."; exit 0; fi; \
 	echo "Adopting into release $(HELM_RELEASE_CP)/$(HELM_NAMESPACE_CP):"; echo "$$names"; \
 	"$(KUBECTL)" label $$names app.kubernetes.io/managed-by=Helm --overwrite; \
 	"$(KUBECTL)" annotate $$names \
 		meta.helm.sh/release-name=$(HELM_RELEASE_CP) \
 		meta.helm.sh/release-namespace=$(HELM_NAMESPACE_CP) --overwrite
+
+.PHONY: helm-adopt-crds-ip
+helm-adopt-crds-ip: ## Hand CRDs installed by `make install` over to the ip Helm release. Only the ip chart's CRDs are adopted; non-destructive, existing CRs are preserved.
+	@ship="$(IP_CRDS)"; \
+	if [ -z "$$ship" ]; then \
+		echo "error: no ip chart CRDs found under $(CHART_IP)/templates/crd." >&2; \
+		echo "       Expected one <metadata.name>.yaml per CRD; refusing to adopt nothing." >&2; \
+		exit 1; \
+	fi; \
+	unowned="$$("$(KUBECTL)" get crd -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null | sed 's#^customresourcedefinition\.apiextensions\.k8s\.io/##' | grep -E 'ccluster\.nvidia\.com$$' || true)"; \
+	names=""; \
+	for crd in $$unowned; do case " $$ship " in *" $$crd "*) names="$$names crd/$$crd";; esac; done; \
+	if [ -z "$$names" ]; then echo "No unowned ip CRDs found; nothing to adopt."; exit 0; fi; \
+	echo "Adopting into release $(HELM_RELEASE_IP)/$(HELM_NAMESPACE_IP):"; echo "$$names"; \
+	"$(KUBECTL)" label $$names app.kubernetes.io/managed-by=Helm --overwrite; \
+	"$(KUBECTL)" annotate $$names \
+		meta.helm.sh/release-name=$(HELM_RELEASE_IP) \
+		meta.helm.sh/release-namespace=$(HELM_NAMESPACE_IP) --overwrite
 
 # `helm dependency build` resolves a dependency's repository through the local repo
 # list, so the repo must be registered first or it fails with "no repository

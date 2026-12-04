@@ -89,9 +89,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if credentialsVersion == "" {
-		log.Fatal("the credentials Secret apply returned no resourceVersion")
-	}
 
 	// Wait for the control plane to confirm the credentials this call applied.
 	fmt.Printf("registered %s/%s; waiting for the control plane to reach it\n", *namespace, *name)

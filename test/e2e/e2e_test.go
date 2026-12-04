@@ -675,12 +675,12 @@ var _ = Describe("Manager", Ordered, func() {
 						To(Equal(ingressLoadBalancerIP))
 				}, watchTimeout).Should(Succeed())
 
-				// The suite deploys the cp chart as the quickstart does, without
-				// external-dns, so there is no DNSEndpoint CRD to write the record to.
-				By("reporting the missing DNSEndpoint CRD once there is an ingress address to publish")
+				// The suite deploys the cp chart as the quickstart does, with DNS off, so
+				// the operator writes no DNSEndpoint.
+				By("reporting DNS publishing off")
 				Eventually(func(g Gomega) {
 					g.Expect(infraPlaneCondition(planeName, conditionDNSReady, "status")).To(Equal("False"))
-					g.Expect(infraPlaneCondition(planeName, conditionDNSReady, "reason")).To(Equal("DNSEndpointCRDMissing"))
+					g.Expect(infraPlaneCondition(planeName, conditionDNSReady, "reason")).To(Equal("DNSDisabled"))
 				}, crossClusterTimeout).Should(Succeed())
 
 				By("deleting the CCLClusterConfig from the plane's cluster with the CCLInfraPlane")
@@ -740,12 +740,19 @@ var _ = Describe("Manager", Ordered, func() {
   provider:
     name: inmemory
   extraArgs:
-    - --inmemory-zone=`+e2eBaseDomain+`
+    inmemory-zone: `+e2eBaseDomain+`
   interval: 10s
 `), 0o600)).To(Succeed())
 			_, err = utils.Run(exec.Command("make", "deploy-cp", "BASE_DOMAIN="+e2eBaseDomain, fmt.Sprintf("IMG_CP=%s", managerImage),
 				"ARGOCD=false", "DNS=true", "HELM_ARGS=-f "+values))
 			Expect(err).NotTo(HaveOccurred(), "Failed to enable external-dns")
+
+			By("running external-dns with the chart's flags as well as the in-memory zone")
+			args, err := utils.Run(exec.Command("kubectl", "get", "deployment", "-n", namespace,
+				"-l", "app.kubernetes.io/name=external-dns", "-o", "jsonpath={.items[*].spec.template.spec.containers[*].args}"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(args).To(ContainSubstring(`"--txt-wildcard-replacement=wildcard"`))
+			Expect(args).To(ContainSubstring(`"--inmemory-zone=` + e2eBaseDomain + `"`))
 
 			By("restarting the controller-manager so it picks up the DNSEndpoint watch")
 			controllerPodName = restartControllerManager()
@@ -1292,6 +1299,7 @@ type: kubernetes.io/service-account-token
 
 					By("registering the " + t.name + " plane")
 					t.register(planeName)
+					DeferCleanup(deleteArgoCDLeftoverCRDs, t.cluster)
 					var err error
 
 					Eventually(func(g Gomega) {
@@ -1411,6 +1419,7 @@ type: kubernetes.io/service-account-token
 
 					By("registering the " + t.name + " plane")
 					t.register(planeName)
+					DeferCleanup(deleteArgoCDLeftoverCRDs, t.cluster)
 					var err error
 
 					Eventually(func(g Gomega) {
@@ -1516,6 +1525,7 @@ type: kubernetes.io/service-account-token
 
 					By("registering the " + t.name + " plane")
 					t.register(planeName)
+					DeferCleanup(deleteArgoCDLeftoverCRDs, t.cluster)
 					var err error
 
 					Eventually(func(g Gomega) {

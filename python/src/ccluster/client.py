@@ -253,7 +253,7 @@ class CCLClient:
         applied = CCLInfraPlane.model_validate(
             self._apply_object(self._discovery.infra_plane_gvr, plane)
         )
-        applied_secret = self._apply_object(self._discovery.secret_gvr, secret)
+        applied_secret = self._apply(self._discovery.secret_gvr, secret).to_dict()
         return applied, applied_secret.get("metadata", {}).get("resourceVersion", "")
 
     def check_infraplane(self, *, name: str) -> None:

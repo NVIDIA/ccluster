@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -208,8 +209,13 @@ func uninstallClusterBaseChart(c utils.Cluster, release, namespace string) {
 // installClusterBase installs the cluster_base charts that have a Verifier of their own,
 // which fail on a bare kind cluster: argo_rollouts, for the Rollout CRD and its
 // controller's Lease, cert_manager, for its admission webhook, CRDs and controller's
-// Lease, metrics_server, for the resource metrics API, and kube_prometheus_stack, for
-// the Prometheus Service the catalog's consumers address.
+// Lease, metrics_server, for the resource metrics API, kube_prometheus_stack, for the
+// Prometheus Service the catalog's consumers address, kai_scheduler, for the KAI
+// Config its hook Job applies and the components the KAI operator deploys from it and
+// from the chart's default SchedulingShard, and keda, for the ScaledObject CRD, its
+// operator's Lease and the external metrics API. For final_stack it applies a
+// self-signed stand-in for the acme-ca ClusterIssuer, which final_stack's own would
+// register with Let's Encrypt.
 func installClusterBase(c utils.Cluster) {
 	GinkgoHelper()
 
@@ -217,6 +223,16 @@ func installClusterBase(c utils.Cluster) {
 		"argo-rollouts-kind-values.yaml", 3*time.Minute)
 	installClusterBaseChart(c, "cert_manager", "cert-manager", "cert-manager",
 		"cert-manager-kind-values.yaml", 5*time.Minute)
+
+	installClusterBaseChart(c, "kai_scheduler", "kai-scheduler", "kai-scheduler",
+		"kai-scheduler-kind-values.yaml", 5*time.Minute)
+
+	installClusterBaseChart(c, "keda", "keda", "keda", "keda-kind-values.yaml", 5*time.Minute)
+
+	By("applying the self-signed acme-ca ClusterIssuer on " + c.Name)
+	_, err := utils.Run(c.Kubectl("apply", "-f",
+		filepath.Join("test", "e2e", "testdata", "acme-ca-selfsigned.yaml")))
+	Expect(err).NotTo(HaveOccurred(), "Failed to apply the acme-ca ClusterIssuer on %s", c.Name)
 	installClusterBaseChart(c, "metrics_server", "metrics-server", "kube-system",
 		"metrics-server-kind-values.yaml", 3*time.Minute)
 	installClusterBaseChart(c, "kube_prometheus_stack", "kube-prometheus-stack", "prometheus",
@@ -255,26 +271,58 @@ var argoRolloutsCRDs = []string{
 func uninstallClusterBase(c utils.Cluster) {
 	uninstallClusterBaseChart(c, "kube-prometheus-stack", "prometheus")
 	uninstallClusterBaseChart(c, "metrics-server", "kube-system")
+	// Before cert-manager, whose CRDs, and with them every ClusterIssuer, go with it.
+	_, _ = utils.Run(c.Kubectl("delete", "clusterissuer", "acme-ca", "--ignore-not-found"))
 	uninstallClusterBaseChart(c, "cert-manager", "cert-manager")
 	uninstallClusterBaseChart(c, "argo-rollouts", "argo-rollouts")
+	uninstallClusterBaseChart(c, "keda", "keda")
+	// The chart's post-delete hook deletes the kai-config Config, which its post-install
+	// hook applied outside the release; KAI's CRDs stay, as Helm leaves them.
+	uninstallClusterBaseChart(c, "kai-scheduler", "kai-scheduler")
 	_, _ = utils.Run(c.Kubectl(append([]string{"delete", "crd", "--ignore-not-found", "--wait"},
 		argoRolloutsCRDs...)...))
 }
 
+// deleteArgoCDLeftoverCRDs deletes from c the CRDs of argo_rollouts and keda, which
+// Argo CD leaves on the cluster when it deletes their Applications. The IP operator
+// spec expects both components to fail on a bare cluster, and Ginkgo may run it after
+// the specs that roll them out. keda's CRDs are found by group, so a chart upgrade
+// that adds one is still deleted.
+func deleteArgoCDLeftoverCRDs(c utils.Cluster) {
+	out, err := utils.Run(c.Kubectl("get", "crd", "-o", "jsonpath={.items[*].metadata.name}"))
+	Expect(err).NotTo(HaveOccurred())
+	crds := slices.Clone(argoRolloutsCRDs)
+	for _, name := range strings.Fields(out) {
+		if strings.HasSuffix(name, ".keda.sh") {
+			crds = append(crds, name)
+		}
+	}
+	_, err = utils.Run(c.Kubectl(append([]string{"delete", "crd", "--ignore-not-found", "--wait"},
+		crds...)...))
+	Expect(err).NotTo(HaveOccurred())
+}
+
 // expectBaseComponentsFailing asserts that a Verified message names argo_rollouts,
-// cert_manager, metrics_server, kube_prometheus_stack and external_secrets among the
-// failing cluster_base components, for want of what they provide on a bare kind cluster:
-// the Rollout CRD, cert-manager's webhook, the APIService, the Prometheus Service and
-// ESO's webhook configuration. "Not found" rather than a read error proves the ip chart's
-// ClusterRole lets the manager read CustomResourceDefinitions,
-// ValidatingWebhookConfigurations, APIServices and Services. Other failing components are
-// not asserted on, so a cluster_base chart gaining a check of its own does not break the
-// suite.
+// cert_manager, final_stack, kai_scheduler, keda, metrics_server, kube_prometheus_stack
+// and external_secrets among the failing cluster_base components, for want of what they
+// provide on a bare kind cluster: the Rollout CRD, cert-manager's webhook, the acme-ca
+// ClusterIssuer, the KAI Config, the ScaledObject CRD, the APIService, the Prometheus
+// Service and ESO's webhook configuration. "Not found" rather than a read error proves
+// the ip chart's ClusterRole lets the manager read CustomResourceDefinitions,
+// ValidatingWebhookConfigurations, APIServices and Services. The reasons of final_stack
+// and kai_scheduler are left open: their kinds are not served on a fresh cluster, but on
+// one an earlier spec installed the charts on, the operator may report the object not
+// found. Other failing components are not asserted on, so a cluster_base chart gaining a
+// check of its own does not break the suite.
 func expectBaseComponentsFailing(g Gomega, message string) {
 	g.Expect(message).To(ContainSubstring(
 		"catalogs/cluster_base/argo_rollouts (CustomResourceDefinition rollouts.argoproj.io not found"))
 	g.Expect(message).To(ContainSubstring(
 		"catalogs/cluster_base/cert_manager (no ValidatingWebhookConfiguration has webhook webhook.cert-manager.io"))
+	g.Expect(message).To(ContainSubstring("catalogs/cluster_base/final_stack (ClusterIssuer "))
+	g.Expect(message).To(ContainSubstring("catalogs/cluster_base/kai_scheduler (KAI Config "))
+	g.Expect(message).To(ContainSubstring(
+		"catalogs/cluster_base/keda (CustomResourceDefinition scaledobjects.keda.sh not found"))
 	g.Expect(message).To(ContainSubstring(
 		"catalogs/cluster_base/metrics_server (APIService v1beta1.metrics.k8s.io not found"))
 	g.Expect(message).To(ContainSubstring(
@@ -284,18 +332,22 @@ func expectBaseComponentsFailing(g Gomega, message string) {
 }
 
 // expectBaseComponentsVerified asserts that a Verified message no longer names
-// argo_rollouts, cert_manager, metrics_server or kube_prometheus_stack as failing, once installClusterBase has
-// installed them. It says nothing about the other components, but an empty message,
-// such as a copy that lost its conditions, fails.
+// argo_rollouts, cert_manager, final_stack, kai_scheduler, keda, metrics_server or
+// kube_prometheus_stack as failing, once installClusterBase has installed them. It says nothing about the other
+// components, but an empty message, such as a copy that lost its conditions, fails.
 //
 // This, not expectBaseComponentsFailing, proves the ip chart's ClusterRole lets the
-// manager read EndpointSlices: the Prometheus Verifier lists them only once the Service
-// exists. Without the permission the cached List times out and kube_prometheus_stack
-// stays in the message.
+// manager read EndpointSlices, ClusterIssuers, KAI Configs and SchedulingShards: the
+// Prometheus Verifier lists the first only once the Service exists, and the final_stack and kai_scheduler
+// Verifiers read the others only once their charts serve the kinds. Without a permission the cached read times
+// out and the component stays in the message.
 func expectBaseComponentsVerified(g Gomega, message string) {
 	g.Expect(message).NotTo(BeEmpty())
 	g.Expect(message).NotTo(ContainSubstring("catalogs/cluster_base/argo_rollouts"))
 	g.Expect(message).NotTo(ContainSubstring("catalogs/cluster_base/cert_manager"))
+	g.Expect(message).NotTo(ContainSubstring("catalogs/cluster_base/final_stack"))
+	g.Expect(message).NotTo(ContainSubstring("catalogs/cluster_base/kai_scheduler"))
+	g.Expect(message).NotTo(ContainSubstring("catalogs/cluster_base/keda"))
 	g.Expect(message).NotTo(ContainSubstring("catalogs/cluster_base/metrics_server"))
 	g.Expect(message).NotTo(ContainSubstring("catalogs/cluster_base/kube_prometheus_stack"))
 }

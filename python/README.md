@@ -241,8 +241,9 @@ same token.
 `register` waits for `ClusterConfigApplied=True` for the credentials it submitted and
 prints the domain. After two minutes it fails with the matching condition's reason, or
 says the control plane has yet to report on those credentials. The CCLInfraPlane stays.
-Upgrade the control-plane operator and its CCLInfraPlane CRD when upgrading the CLI so
-registration can match its credentials to the reported condition.
+Upgrade the control-plane operator and the CCLInfraPlane CRD before using the new CLI.
+If either predates `status.observedCredentialsResourceVersion`, `register` times out
+waiting for a result tied to the submitted credentials version.
 
 `--server` is the address Argo CD dials, and defaults to the infra-plane context's server in
 the kubeconfig. Set it when that address is only reachable from your workstation, as with

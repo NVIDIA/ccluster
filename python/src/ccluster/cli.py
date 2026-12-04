@@ -164,11 +164,6 @@ def register(
         plane, credentials_version = client.apply_infraplane_with_credentials_version(
             name=name, server=server, bearer_token=token, ca_cert=ca_cert
         )
-        if not credentials_version:
-            raise click.ClickException(
-                f"CCLInfraPlane {plane.metadata.namespace}/{plane.metadata.name} is applied, "
-                "but the credentials Secret apply returned no resourceVersion"
-            )
         click.echo(
             f"Applied CCLInfraPlane {plane.metadata.namespace}/{plane.metadata.name} "
             f"for {server}; waiting for the control plane to reach the cluster"
@@ -362,26 +357,39 @@ def _wait_for_cluster_config(
 def _cluster_config_error(
     plane: CCLInfraPlane, condition: Condition | None, server: str, current: bool
 ) -> str:
-    """Report a condition only if it describes the submitted credentials."""
+    """Report the cause of a registration timeout from the latest plane status."""
     prefix = (
         f"CCLInfraPlane {plane.metadata.namespace}/{plane.metadata.name} is applied, "
         f"but after {_CLUSTER_CONFIG_TIMEOUT_SECONDS:g}s"
     )
+    if not current and plane.status is not None:
+        available = next((c for c in plane.status.conditions or [] if c.type == "Available"), None)
+        if available is not None and available.status == Status.false:
+            return f"{prefix} Available is False ({available.reason}): {available.message}"
+
     if condition is None:
-        return (
-            f"{prefix} it has no {_CLUSTER_CONFIG_APPLIED} condition; "
+        detail = (
+            f"it has no {_CLUSTER_CONFIG_APPLIED} condition; "
             "is the ccluster-cp operator running?"
         )
-    if not current:
-        return (
-            f"{prefix} the control plane has not reported {_CLUSTER_CONFIG_APPLIED} "
-            "for the submitted credentials"
+    elif not current:
+        detail = (
+            f"the control plane has not reported {_CLUSTER_CONFIG_APPLIED} "
+            "for the submitted credentials."
         )
-    return (
-        f"{prefix} {_CLUSTER_CONFIG_APPLIED} is {condition.status.value} ({condition.reason}): "
-        f"{condition.message}; if the control plane cannot reach {server}, run register "
-        "again with --server set to an address it can reach"
-    )
+    else:
+        return (
+            f"{prefix} {_CLUSTER_CONFIG_APPLIED} is {condition.status.value} ({condition.reason}): "
+            f"{condition.message}; if the control plane cannot reach {server}, run register "
+            "again with --server set to an address it can reach"
+        )
+
+    if not current:
+        detail += (
+            " An older control-plane operator or CCLInfraPlane CRD may omit the credentials version, "
+            "or another write may have superseded the credentials Secret."
+        )
+    return f"{prefix} {detail}"
 
 
 def _create_if_absent(create, *args) -> None:

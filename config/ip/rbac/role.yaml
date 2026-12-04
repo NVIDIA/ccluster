@@ -53,6 +53,14 @@ rules:
   - patch
   - update
 - apiGroups:
+  - cert-manager.io
+  resources:
+  - clusterissuers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - coordination.k8s.io
   resources:
   - leases
@@ -71,6 +79,15 @@ rules:
   - external-secrets.io
   resources:
   - externalsecrets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - kai.scheduler
+  resources:
+  - configs
+  - schedulingshards
   verbs:
   - get
   - list

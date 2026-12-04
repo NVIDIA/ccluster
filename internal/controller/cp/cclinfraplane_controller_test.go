@@ -7,10 +7,16 @@ package cp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -41,7 +47,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 		const (
 			resourceName    = "test-resource"
 			secretName      = "test-resource-credentials"
-			namespace       = "default"
+			namespace       = defaultNamespace
 			argoCDNamespace = "argocd"
 			serverURL       = "https://infra.example.com:6443"
 			repoURL         = "https://github.com/NVIDIA/ccluster"
@@ -58,15 +64,18 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			// mirrorName is what the cluster is registered as: prefixed with the
 			// namespace, because Argo CD's cluster names are global.
 			mirrorName = namespace + "-" + resourceName
+
+			// otherPlane is a second CCLInfraPlane in the namespace.
+			otherPlane = "other-plane"
 		)
 
 		// credentials is the opaque payload the controller must clone byte for byte.
 		// "name" deliberately disagrees with the CCLInfraPlane's name: the operator
 		// owns that key and must overwrite it.
 		credentials := map[string]string{
-			"name":   "a-name-the-operator-should-replace",
-			"server": serverURL,
-			"config": `{"bearerToken":"fake-token"}`,
+			"name":                                "a-name-the-operator-should-replace",
+			argocdv1alpha1.ClusterSecretServerKey: serverURL,
+			argocdv1alpha1.ClusterSecretConfigKey: `{"bearerToken":"fake-token"}`,
 		}
 
 		ctx := context.Background()
@@ -245,7 +254,9 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				ResyncPeriod:  resyncPeriod,
 				// The operator's own namespace in production. Specs about DNS move it.
 				DNSEndpointNamespace: argoCDNamespace,
-				BaseDomain:           baseDomain,
+				// Off by default in production; the specs about DNS being off clear it.
+				DNSEnabled: true,
+				BaseDomain: baseDomain,
 			}
 
 			By("creating the Argo CD namespace")
@@ -413,9 +424,9 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:        namespace,
 					Namespace:   argoCDNamespace,
-					Annotations: map[string]string{annotationInfraPlaneNamespace: "other-namespace"},
+					Annotations: map[string]string{annotationInfraPlaneNamespace: otherNamespace},
 				},
-				Spec: argocdv1alpha1.AppProjectSpec{SourceRepos: []string{"someone-elses"}},
+				Spec: argocdv1alpha1.AppProjectSpec{SourceRepos: []string{foreignValue}},
 			})).To(Succeed())
 
 			infraPlane := settle()
@@ -426,7 +437,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			Expect(condition.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLInfraPlaneReasonProjectConflict))
 
 			By("leaving the foreign AppProject untouched and mirroring nothing")
-			Expect(getProject(projectNamespacedName).Spec.SourceRepos).To(Equal([]string{"someone-elses"}))
+			Expect(getProject(projectNamespacedName).Spec.SourceRepos).To(Equal([]string{foreignValue}))
 			Expect(apierrors.IsNotFound(
 				k8sClient.Get(ctx, mirrorNamespacedName, &corev1.Secret{}))).To(BeTrue())
 		})
@@ -474,7 +485,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			By("corrupting the mirrored Secret")
 			mirror := getMirror()
-			mirror.Data["config"] = []byte("tampered")
+			mirror.Data[argocdv1alpha1.ClusterSecretConfigKey] = []byte("tampered")
 			delete(mirror.Labels, argocdv1alpha1.SecretTypeLabel)
 			Expect(k8sClient.Update(ctx, mirror)).To(Succeed())
 
@@ -484,7 +495,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			Expect(k8sClient.Get(ctx, secretNamespacedName, source)).To(Succeed())
 
 			restored := getMirror()
-			Expect(restored.Data).To(HaveKeyWithValue("config", source.Data["config"]))
+			Expect(restored.Data).To(HaveKeyWithValue(argocdv1alpha1.ClusterSecretConfigKey, source.Data[argocdv1alpha1.ClusterSecretConfigKey]))
 			Expect(restored.Data).To(HaveKeyWithValue("name", []byte(mirrorName)))
 			Expect(restored.Labels).To(HaveKeyWithValue(argocdv1alpha1.SecretTypeLabel, argocdv1alpha1.SecretTypeCluster))
 		})
@@ -499,10 +510,10 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 					Namespace: argoCDNamespace,
 					Annotations: map[string]string{
 						annotationInfraPlaneName:      resourceName,
-						annotationInfraPlaneNamespace: "other-namespace",
+						annotationInfraPlaneNamespace: otherNamespace,
 					},
 				},
-				StringData: map[string]string{"config": "someone-elses"},
+				StringData: map[string]string{argocdv1alpha1.ClusterSecretConfigKey: foreignValue},
 			})).To(Succeed())
 
 			infraPlane := settle()
@@ -512,7 +523,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			Expect(condition.Status).To(Equal(metav1.ConditionFalse))
 			Expect(condition.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLInfraPlaneReasonClusterSecretConflict))
 
-			Expect(getMirror().Data).To(HaveKeyWithValue("config", []byte("someone-elses")))
+			Expect(getMirror().Data).To(HaveKeyWithValue(argocdv1alpha1.ClusterSecretConfigKey, []byte(foreignValue)))
 		})
 
 		It("should delete the mirrored Secret and the AppProject when the CCLInfraPlane is deleted", func() {
@@ -535,7 +546,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 		// The project is shared: it belongs to the namespace, and goes only with the
 		// last CCLInfraPlane out.
 		It("should keep the AppProject while another CCLInfraPlane remains in the namespace", func() {
-			other := types.NamespacedName{Name: "other-plane", Namespace: namespace}
+			other := types.NamespacedName{Name: otherPlane, Namespace: namespace}
 			createInfraPlane(other)
 			settle()
 			reconcileKey(other)
@@ -555,7 +566,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			By("re-stamping the AppProject for a different namespace")
 			project := getProject(projectNamespacedName)
-			project.Annotations[annotationInfraPlaneNamespace] = "other-namespace"
+			project.Annotations[annotationInfraPlaneNamespace] = otherNamespace
 			Expect(k8sClient.Update(ctx, project)).To(Succeed())
 
 			deleteAndFinalize(typeNamespacedName)
@@ -602,7 +613,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 		// The AppProject watch is what repairs a project deleted or loosened by hand.
 		It("should enqueue every CCLInfraPlane in the namespace an AppProject is named after", func() {
-			other := types.NamespacedName{Name: "other-plane", Namespace: namespace}
+			other := types.NamespacedName{Name: otherPlane, Namespace: namespace}
 			createInfraPlane(other)
 
 			requests := reconciler.infraPlanesForProject(ctx, &argocdv1alpha1.AppProject{
@@ -744,6 +755,51 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			Expect(stored.Status).To(Equal(live.Status))
 		})
 
+		DescribeTable("should handle a status write conflict", func(available bool, dnsErr error) {
+			if available {
+				createSecret(credentials)
+			}
+			before := settle()
+			racing := *reconciler
+			racing.DNSEnabled = false
+			watchClient, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			racing.Client = interceptor.NewClient(watchClient, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*externaldnsv1alpha1.DNSEndpoint); ok && dnsErr != nil {
+						return dnsErr
+					}
+					if err := c.Get(ctx, key, obj, opts...); err != nil {
+						return err
+					}
+					if plane, ok := obj.(*cclusternvidiacomv1alpha1.CCLInfraPlane); ok && key == typeNamespacedName {
+						// Move the API server's version after this reconcile reads the plane.
+						newer := plane.DeepCopy()
+						newer.Annotations = map[string]string{"example.com/concurrent-write": "true"}
+						return c.Update(ctx, newer)
+					}
+					return nil
+				},
+			})
+
+			result, err := racing.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			stored := &cclusternvidiacomv1alpha1.CCLInfraPlane{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, stored)).To(Succeed())
+			Expect(stored.ResourceVersion).NotTo(Equal(before.ResourceVersion))
+			Expect(stored.Status).To(Equal(before.Status))
+			if dnsErr != nil {
+				Expect(errors.Is(err, dnsErr)).To(BeTrue(), "got %v", err)
+				Expect(result).To(Equal(reconcile.Result{}))
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(statusConflictRetryInterval))
+		},
+			Entry("while available", true, nil),
+			Entry("while unavailable", false, nil),
+			Entry("with an independent DNS failure", false, errors.New("DNS lookup failed")),
+		)
+
 		It("should restore a CCLClusterConfig whose domain drifted, keeping its status", func() {
 			createSecret(credentials)
 			settle()
@@ -845,8 +901,8 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 		It("should report Conflict and leave a CCLClusterConfig owned by another CCLInfraPlane alone", func() {
 			createSecret(credentials)
 			createForeignClusterConfig(map[string]string{
-				annotationInfraPlaneName:      "other-plane",
-				annotationInfraPlaneNamespace: "other-namespace",
+				annotationInfraPlaneName:      otherPlane,
+				annotationInfraPlaneNamespace: otherNamespace,
 			})
 
 			infraPlane := settle()
@@ -944,8 +1000,8 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 					if _, ok := obj.(*cclusternvidiacomv1alpha1.CCLClusterConfig); ok && !clusterConfigExists() {
 						createForeignClusterConfig(map[string]string{
-							annotationInfraPlaneName:      "other-plane",
-							annotationInfraPlaneNamespace: "other-namespace",
+							annotationInfraPlaneName:      otherPlane,
+							annotationInfraPlaneNamespace: otherNamespace,
 						})
 					}
 					return c.Create(ctx, obj, opts...)
@@ -957,7 +1013,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			expectClusterConfigApplied(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonConflict)
 			config := getClusterConfig()
 			Expect(config.Spec.Domain).To(Equal(foreignDomain))
-			Expect(config.Annotations).To(HaveKeyWithValue(annotationInfraPlaneName, "other-plane"))
+			Expect(config.Annotations).To(HaveKeyWithValue(annotationInfraPlaneName, otherPlane))
 		})
 
 		It("should mark ClusterConfigApplied Unknown once the plane is no longer Available", func() {
@@ -985,7 +1041,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			})
 
 			It("should write the CCLClusterConfig into its own cluster for a Secret without a server", func() {
-				createSecret(map[string]string{"config": `{"tlsClientConfig":{"insecure":false}}`})
+				createSecret(map[string]string{argocdv1alpha1.ClusterSecretConfigKey: `{"tlsClientConfig":{"insecure":false}}`})
 
 				infraPlane := settle()
 
@@ -999,8 +1055,8 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			It("should report UnsupportedCredentials for an exec plugin", func() {
 				createSecret(map[string]string{
-					"server": serverURL,
-					"config": `{"execProviderConfig":{"command":"gke-gcloud-auth-plugin"}}`,
+					argocdv1alpha1.ClusterSecretServerKey: serverURL,
+					argocdv1alpha1.ClusterSecretConfigKey: `{"execProviderConfig":{"command":"gke-gcloud-auth-plugin"}}`,
 				})
 
 				infraPlane := settle()
@@ -1010,13 +1066,49 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			})
 
 			It("should report InvalidCredentials for a config that is not JSON", func() {
-				createSecret(map[string]string{"server": serverURL, "config": "{not json"})
+				createSecret(map[string]string{argocdv1alpha1.ClusterSecretServerKey: serverURL, argocdv1alpha1.ClusterSecretConfigKey: "{not json"})
 
 				infraPlane := settle()
 
 				expectClusterConfigApplied(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonInvalidCredentials)
 				condition := apimeta.FindStatusCondition(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLInfraPlaneConditionClusterConfigApplied)
 				Expect(condition.Message).NotTo(ContainSubstring("not json"))
+			})
+
+			It("should write the CCLClusterConfig through proxyUrl when set", func() {
+				proxyURL, connects, closeProxy := startConnectProxy()
+				DeferCleanup(closeProxy)
+
+				envCfg := rest.CopyConfig(cfg)
+				Expect(rest.LoadTLSFiles(envCfg)).To(Succeed())
+				configJSON, err := json.Marshal(map[string]any{
+					"bearerToken": envCfg.BearerToken,
+					"username":    envCfg.Username,
+					"password":    envCfg.Password,
+					"proxyUrl":    proxyURL,
+					"tlsClientConfig": map[string]any{
+						"insecure":   envCfg.Insecure,
+						"serverName": envCfg.ServerName,
+						"caData":     envCfg.CAData,
+						"certData":   envCfg.CertData,
+						"keyData":    envCfg.KeyData,
+					},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				createSecret(map[string]string{
+					"server": envCfg.Host,
+					"config": string(configJSON),
+				})
+
+				infraPlane := settle()
+
+				expectClusterConfigApplied(infraPlane, metav1.ConditionTrue, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonApplied)
+				Expect(getClusterConfig().Spec.Domain).To(Equal(domain))
+				Expect(connects.Load()).To(BeNumerically(">", 0))
+
+				By("deleting it with the CCLInfraPlane")
+				deleteAndFinalize(typeNamespacedName)
+				Expect(clusterConfigExists()).To(BeFalse())
 			})
 		})
 
@@ -1094,7 +1186,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				Message: "keda: operator not ready",
 			})
 			config.Status.LoadBalancers = []cclusternvidiacomv1alpha1.LoadBalancerStatus{
-				{Name: "ingress", IP: "192.0.2.10"},
+				{Name: ingressLoadBalancer, IP: lbIP},
 			}
 			config.Status.Domain = config.Spec.Domain
 			Expect(k8sClient.Status().Update(ctx, config)).To(Succeed())
@@ -1111,8 +1203,8 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			Expect(verified.Status).To(Equal(metav1.ConditionFalse))
 			Expect(verified.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLClusterConfigReasonComponentsNotVerified))
 			Expect(verified.Message).To(Equal("keda: operator not ready"))
-			Expect(copied.LoadBalancer("ingress")).To(Equal(
-				&cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: "ingress", IP: "192.0.2.10"}))
+			Expect(copied.LoadBalancer(ingressLoadBalancer)).To(Equal(
+				&cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: ingressLoadBalancer, IP: lbIP}))
 
 			By("keeping the CCLInfraPlane's own conditions separate")
 			Expect(apimeta.FindStatusCondition(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLClusterConfigConditionVerified)).To(BeNil())
@@ -1131,7 +1223,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			By("re-stamping the CCLClusterConfig for another CCLInfraPlane and changing its status")
 			config = getClusterConfig()
-			config.Annotations[annotationInfraPlaneName] = "other-plane"
+			config.Annotations[annotationInfraPlaneName] = otherPlane
 			Expect(k8sClient.Update(ctx, config)).To(Succeed())
 			config = getClusterConfig()
 			apimeta.SetStatusCondition(&config.Status.Conditions, metav1.Condition{
@@ -1235,7 +1327,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				if lb == nil {
 					return reportLoadBalancers()
 				}
-				lb.Name = "ingress"
+				lb.Name = ingressLoadBalancer
 				return reportLoadBalancers(*lb)
 			}
 
@@ -1282,12 +1374,12 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 			It("should point the wildcard record at the ingress IP and report when external-dns reads it", func() {
 				settle()
 
-				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 
 				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonPending)
 				dnsEndpoint := getDNSEndpoint()
 				Expect(dnsEndpoint.Spec.Endpoints).To(HaveExactElements(externaldnsv1alpha1.Endpoint{
-					DNSName: ingressName, RecordType: "A", Targets: []string{"192.0.2.10"}, RecordTTL: 60,
+					DNSName: ingressName, RecordType: "A", Targets: []string{lbIP}, RecordTTL: 60,
 				}))
 				Expect(dnsEndpoint.Labels).To(HaveKeyWithValue(labelManagedBy, labelManagedByValue))
 				Expect(dnsEndpoint.Annotations).To(HaveKeyWithValue(annotationInfraPlaneName, resourceName))
@@ -1305,7 +1397,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			It("should keep the records but report DNSReady Unknown, with its reason, while the plane is unavailable", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 				infraPlane := externalDNSAccepts()
 				expectDNSReady(infraPlane, metav1.ConditionTrue, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonPublished)
 				published := apimeta.FindStatusCondition(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLInfraPlaneConditionDNSReady).Message
@@ -1366,8 +1458,8 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				settle()
 
 				infraPlane := reportLoadBalancers(
-					cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: "api", Hostname: "lb-2.elb.example.net"},
-					cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: "ingress", IP: "192.0.2.10"},
+					cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: apiLoadBalancer, Hostname: "lb-2.elb.example.net"},
+					cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: ingressLoadBalancer, IP: lbIP},
 					cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: "ssh"},
 				)
 
@@ -1377,7 +1469,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 						DNSName: "*.api." + domain, RecordType: "CNAME", Targets: []string{"lb-2.elb.example.net"}, RecordTTL: 60,
 					},
 					externaldnsv1alpha1.Endpoint{
-						DNSName: ingressName, RecordType: "A", Targets: []string{"192.0.2.10"}, RecordTTL: 60,
+						DNSName: ingressName, RecordType: "A", Targets: []string{lbIP}, RecordTTL: 60,
 					},
 				))
 				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonPending)
@@ -1403,10 +1495,10 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				By("publishing the ingress beside it, still reporting the bad name")
 				reportLoadBalancers(
 					cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: "Bad_Name", IP: "192.0.2.30"},
-					cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: "ingress", IP: "192.0.2.10"},
+					cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: ingressLoadBalancer, IP: lbIP},
 				)
 				Expect(getDNSEndpoint().Spec.Endpoints).To(HaveExactElements(externaldnsv1alpha1.Endpoint{
-					DNSName: ingressName, RecordType: "A", Targets: []string{"192.0.2.10"}, RecordTTL: 60,
+					DNSName: ingressName, RecordType: "A", Targets: []string{lbIP}, RecordTTL: 60,
 				}))
 				infraPlane = externalDNSAccepts()
 
@@ -1419,12 +1511,12 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				settle()
 
 				reported := []cclusternvidiacomv1alpha1.LoadBalancerStatus{
-					{Name: "api", Hostname: "LB.example.com"},
-					{Name: "ingress", IP: "192.0.2.10"},
+					{Name: apiLoadBalancer, Hostname: "LB.example.com"},
+					{Name: ingressLoadBalancer, IP: lbIP},
 				}
 				reportLoadBalancers(reported...)
 				Expect(getDNSEndpoint().Spec.Endpoints).To(HaveExactElements(externaldnsv1alpha1.Endpoint{
-					DNSName: ingressName, RecordType: "A", Targets: []string{"192.0.2.10"}, RecordTTL: 60,
+					DNSName: ingressName, RecordType: "A", Targets: []string{lbIP}, RecordTTL: 60,
 				}))
 				infraPlane := externalDNSAccepts()
 
@@ -1439,7 +1531,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 					strings.Repeat("c", 63) + "." + strings.Repeat("d", 50) + ".com"
 
 				endpoints, invalid := wildcardEndpoints(long, &cclusternvidiacomv1alpha1.CCLClusterConfigStatus{
-					LoadBalancers: []cclusternvidiacomv1alpha1.LoadBalancerStatus{{Name: "ingress", IP: "192.0.2.10"}},
+					LoadBalancers: []cclusternvidiacomv1alpha1.LoadBalancerStatus{{Name: ingressLoadBalancer, IP: lbIP}},
 				})
 
 				Expect(endpoints).To(BeEmpty())
@@ -1448,30 +1540,30 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			It("should follow a LoadBalancer whose address changes", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 				externalDNSAccepts()
 
-				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.20"})
+				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: otherLBIP})
 
 				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonPending)
-				Expect(getDNSEndpoint().Spec.Endpoints[0].Targets).To(HaveExactElements("192.0.2.20"))
+				Expect(getDNSEndpoint().Spec.Endpoints[0].Targets).To(HaveExactElements(otherLBIP))
 			})
 
 			It("should restore a DNSEndpoint edited by hand", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 
 				dnsEndpoint := getDNSEndpoint()
 				dnsEndpoint.Spec.Endpoints[0].Targets = []string{"198.51.100.1"}
 				Expect(k8sClient.Update(ctx, dnsEndpoint)).To(Succeed())
 				reconcileAndGet()
 
-				Expect(getDNSEndpoint().Spec.Endpoints[0].Targets).To(HaveExactElements("192.0.2.10"))
+				Expect(getDNSEndpoint().Spec.Endpoints[0].Targets).To(HaveExactElements(lbIP))
 			})
 
 			It("should withdraw the record when the ingress LoadBalancer goes away", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 				Expect(dnsEndpointExists()).To(BeTrue())
 
 				infraPlane := reportIngress(nil)
@@ -1482,11 +1574,11 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			It("should keep the record while the CCLClusterConfig can no longer be written", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 
 				By("re-stamping the CCLClusterConfig for another CCLInfraPlane, dropping its LoadBalancer")
 				config := getClusterConfig()
-				config.Annotations[annotationInfraPlaneName] = "other-plane"
+				config.Annotations[annotationInfraPlaneName] = otherPlane
 				Expect(k8sClient.Update(ctx, config)).To(Succeed())
 				config = getClusterConfig()
 				config.Status.LoadBalancers = nil
@@ -1495,17 +1587,17 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				infraPlane := reconcileAndGet()
 
 				expectClusterConfigApplied(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonConflict)
-				Expect(getDNSEndpoint().Spec.Endpoints[0].Targets).To(HaveExactElements("192.0.2.10"))
+				Expect(getDNSEndpoint().Spec.Endpoints[0].Targets).To(HaveExactElements(lbIP))
 			})
 
 			It("should write the rest of the status before returning a DNSEndpoint error", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 
 				By("moving the ingress while DNSEndpoints cannot be written")
 				reconciler.DNSEndpointNamespace = "no-such-namespace"
 				config := getClusterConfig()
-				config.Status.LoadBalancers[0].IP = "192.0.2.20"
+				config.Status.LoadBalancers[0].IP = otherLBIP
 				Expect(k8sClient.Status().Update(ctx, config)).To(Succeed())
 
 				_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
@@ -1515,7 +1607,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				Expect(k8sClient.Get(ctx, typeNamespacedName, infraPlane)).To(Succeed())
 				expectDNSReady(infraPlane, metav1.ConditionUnknown, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonDNSEndpointError)
 				expectClusterConfigApplied(infraPlane, metav1.ConditionTrue, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonApplied)
-				Expect(infraPlane.Status.ClusterConfig.LoadBalancers[0].IP).To(Equal("192.0.2.20"))
+				Expect(infraPlane.Status.ClusterConfig.LoadBalancers[0].IP).To(Equal(otherLBIP))
 			})
 
 			It("should report DNSEndpointCRDMissing, leaving the retry to the resync, when external-dns is not installed", func() {
@@ -1543,7 +1635,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 					},
 				})
 
-				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 
 				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonDNSEndpointCRDMissing)
 				Expect(reconcileResult().RequeueAfter).To(Equal(resyncPeriod))
@@ -1557,8 +1649,8 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 					ObjectMeta: metav1.ObjectMeta{
 						Name: dnsEndpointKey.Name, Namespace: dnsNamespace,
 						Annotations: map[string]string{
-							annotationInfraPlaneName:      "other-plane",
-							annotationInfraPlaneNamespace: "other-namespace",
+							annotationInfraPlaneName:      otherPlane,
+							annotationInfraPlaneNamespace: otherNamespace,
 						},
 					},
 					Spec: externaldnsv1alpha1.DNSEndpointSpec{Endpoints: []externaldnsv1alpha1.Endpoint{{
@@ -1567,7 +1659,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				})).To(Succeed())
 				settle()
 
-				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 
 				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonDNSEndpointConflict)
 				Expect(getDNSEndpoint().Spec.Endpoints[0].DNSName).To(Equal("*.other.example.com"))
@@ -1579,7 +1671,7 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 
 			It("should delete the DNSEndpoint when the CCLInfraPlane is deleted", func() {
 				settle()
-				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: lbIP})
 				Expect(dnsEndpointExists()).To(BeTrue())
 
 				deleteAndFinalize(typeNamespacedName)
@@ -1606,6 +1698,58 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				Expect(reconciler.infraPlanesForDNSEndpoint(ctx, &externaldnsv1alpha1.DNSEndpoint{
 					ObjectMeta: metav1.ObjectMeta{Name: "unowned", Namespace: dnsNamespace},
 				})).To(BeEmpty())
+			})
+
+			It("should write no DNSEndpoint and report DNSDisabled with DNS publishing off", func() {
+				reconciler.DNSEnabled = false
+				settle()
+
+				infraPlane := reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+
+				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonDNSDisabled)
+				Expect(dnsEndpointExists()).To(BeFalse())
+				Expect(apimeta.IsStatusConditionTrue(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLInfraPlaneConditionClusterConfigApplied)).To(BeTrue())
+			})
+
+			It("should delete the DNSEndpoint written earlier, without reading it from the cache, once DNS publishing is off", func() {
+				settle()
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				Expect(dnsEndpointExists()).To(BeTrue())
+
+				By("restarting the operator without --dns-enabled")
+				watchClient, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+				Expect(err).NotTo(HaveOccurred())
+				reconciler.DNSEnabled = false
+				reconciler.APIReader = k8sClient
+				reconciler.Client = interceptor.NewClient(watchClient, interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if _, ok := obj.(*externaldnsv1alpha1.DNSEndpoint); ok {
+							return errors.New("read a DNSEndpoint through the cache")
+						}
+						return c.Get(ctx, key, obj, opts...)
+					},
+				})
+				infraPlane := reconcileAndGet()
+
+				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonDNSDisabled)
+				Expect(dnsEndpointExists()).To(BeFalse())
+			})
+
+			It("should delete the DNSEndpoint with DNS publishing off while the plane is unavailable", func() {
+				settle()
+				reportIngress(&cclusternvidiacomv1alpha1.LoadBalancerStatus{IP: "192.0.2.10"})
+				Expect(dnsEndpointExists()).To(BeTrue())
+
+				By("deleting the credentials Secret and turning DNS publishing off")
+				Expect(k8sClient.Delete(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: namespace},
+				})).To(Succeed())
+				reconciler.DNSEnabled = false
+				infraPlane := reconcileAndGet()
+
+				Expect(apimeta.IsStatusConditionFalse(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLInfraPlaneConditionAvailable)).To(BeTrue())
+				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonDNSDisabled)
+				Expect(dnsEndpointExists()).To(BeFalse())
 			})
 		})
 	})
@@ -1641,4 +1785,64 @@ func (w *recordingWatcher) calls() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.Clone(w.log)
+}
+
+// startConnectProxy runs a minimal HTTP CONNECT proxy that tunnels connections to their
+// requested host, counting how many tunnels were opened. Call the returned close function
+// to tear down both the listener and any hijacked tunnel connections.
+func startConnectProxy() (proxyURL string, connects *atomic.Int32, closeProxy func()) {
+	var (
+		count atomic.Int32
+		mu    sync.Mutex
+		conns []net.Conn
+	)
+	track := func(c net.Conn) {
+		mu.Lock()
+		conns = append(conns, c)
+		mu.Unlock()
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			http.Error(w, "CONNECT required", http.StatusMethodNotAllowed)
+			return
+		}
+		upstream, err := net.DialTimeout("tcp", r.Host, 5*time.Second)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			_ = upstream.Close()
+			http.Error(w, "hijacking unsupported", http.StatusInternalServerError)
+			return
+		}
+		clientConn, _, err := hj.Hijack()
+		if err != nil {
+			_ = upstream.Close()
+			return
+		}
+		count.Add(1)
+		track(upstream)
+		track(clientConn)
+		_, _ = io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		tunnel := func(dst, src net.Conn) {
+			defer func() {
+				_ = dst.Close()
+				_ = src.Close()
+			}()
+			_, _ = io.Copy(dst, src)
+		}
+		go tunnel(upstream, clientConn)
+		go tunnel(clientConn, upstream)
+	}))
+	return server.URL, &count, func() {
+		mu.Lock()
+		active := slices.Clone(conns)
+		mu.Unlock()
+		for _, c := range active {
+			_ = c.Close()
+		}
+		server.Close()
+	}
 }
