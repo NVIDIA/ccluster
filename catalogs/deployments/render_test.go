@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,7 +75,7 @@ func renderChart(t *testing.T, helm, chart string, valueFiles ...string) []map[s
 func helmTemplate(t *testing.T, helm, chart string, valueFiles ...string) ([]byte, error) {
 	t.Helper()
 	args := append(make([]string, 0, 5+2*len(valueFiles)),
-		"template", "ci", filepath.Join(builtCharts(t, helm), chart), "--namespace", "ccluster-ci")
+		"template", "ci", chartDir(t, helm, chart), "--namespace", "ccluster-ci")
 	for _, file := range valueFiles {
 		args = append(args, "--values", file)
 	}
@@ -83,6 +84,26 @@ func helmTemplate(t *testing.T, helm, chart string, valueFiles ...string) ([]byt
 		return nil, fmt.Errorf("%w\n%s", err, exitErr.Stderr)
 	}
 	return out, err
+}
+
+// chartDir returns the directory chart renders from. A chart in this directory renders
+// from the copy builtCharts makes. One outside it, such as ../cluster_base/final_stack,
+// renders in place, so it must have no file:// dependency; chartDir stats its files so
+// that an edited template reruns the tests, as copying does for the others.
+func chartDir(t *testing.T, helm, chart string) string {
+	t.Helper()
+	if filepath.IsLocal(chart) {
+		return filepath.Join(builtCharts(t, helm), chart)
+	}
+	if err := filepath.WalkDir(chart, func(path string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			_, err = os.Stat(path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return chart
 }
 
 // The copy of this directory the charts render from: made by the first builtCharts call,

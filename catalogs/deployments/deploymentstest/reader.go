@@ -49,6 +49,34 @@ func (r *Reader) Events(_ context.Context, ref catalogs.ResourceRef) ([]corev1.E
 	return r.EventsOf[ref.Kind+"/"+ref.Name], nil
 }
 
+// ListenerSet returns the tree node and the live object of a ListenerSet at generation 1
+// with the HTTPS listener catalogs/deployments/edge renders for host. Its status is what
+// istiod writes: the listener is Conflicted with reason HostnameConflict when conflicted,
+// as when another ListenerSet claimed host first, and not Conflicted otherwise.
+func ListenerSet(name, host string, conflicted bool) (catalogs.ObservedResource, map[string]any) {
+	status, reason := "False", "NoConflicts"
+	if conflicted {
+		status, reason = "True", "HostnameConflict"
+	}
+	node := catalogs.ObservedResource{ResourceRef: catalogs.ResourceRef{
+		Group: "gateway.networking.k8s.io", Version: "v1", Kind: "ListenerSet", Name: name}}
+	obj := unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gateway.networking.k8s.io/v1", "kind": "ListenerSet",
+		"spec": map[string]any{"listeners": []any{map[string]any{
+			"name": "https", "hostname": host, "protocol": "HTTPS", "port": int64(443),
+		}}},
+		"status": map[string]any{"listeners": []any{map[string]any{
+			"name": "https",
+			"conditions": []any{map[string]any{
+				"type": "Conflicted", "status": status, "reason": reason, "observedGeneration": int64(1),
+			}},
+		}}},
+	}}
+	obj.SetName(name)
+	obj.SetGeneration(1)
+	return node, obj.Object
+}
+
 // Object converts a typed object into the map a Reader holds.
 func Object(t testing.TB, obj runtime.Object) map[string]any {
 	t.Helper()

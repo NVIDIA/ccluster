@@ -10,6 +10,10 @@
 - **Breaking:** `inference_deployment` and `dynamo_deployment` depend on
   `catalogs/deployments/edge` through `file://../edge`. Argo CD builds the dependency
   itself; rendering a chart with Helm directly needs `helm dependency build` first.
+- `inference_deployment` and `dynamo_deployment` health reports `Degraded` with reason
+  `HostnameConflict` when another ListenerSet on the shared Gateway claimed the host
+  first. The Gateway does not serve the later deployment, and Argo CD alone keeps it
+  `Progressing` with no reason.
 
 ### Changed
 - **Breaking:** `inference_deployment` and `dynamo_deployment` serve through the cluster's

@@ -1137,20 +1137,21 @@ and registers one per chart in `healthregistry.Get()`. `TestGet` holds it to
 - A Pod whose owner Argo CD reports `Healthy` does neither. A ReplicaSet keeps an evicted
   Pod until garbage collection, and Argo CD reports that Pod `Degraded`.
 
-Three charts have their own:
+Four charts have their own:
 - **`job_deployment`:** `Healthy` while a Pod runs, `Succeeded` or `Failed` once the Job
   finishes. A failed Pod the Job retries is not a failed job.
-- **`dynamo_deployment`:** also reads the DynamoGraphDeployment's `status.state` and
-  `Ready` condition. The worse of that and the default wins. The graph is `Progressing`
-  until the larger of `status.observedGeneration` and `Ready`'s `observedGeneration`
-  reaches `metadata.generation`; a failed reconcile moves only the latter. So a failed
-  update reads `Degraded` until a reconcile succeeds, also when Dynamo retries it. A known
-  gap, from reading Dynamo v1.5.1 and v1.6.2 and not yet observed: on the Grove path Dynamo
-  judges each PodClique, or a multinode component's PodCliqueScalingGroup, by its own
-  generation, not the PodCliqueSet's. In the window after Dynamo writes a new PodCliqueSet
-  template and before Grove updates its children, the graph can report `successful` for
-  the new generation, so the rollout can move on to the next component while the graph
-  still runs the previous spec's Pods.
+- **`inference_deployment`:** the default, and a hostname conflict, below.
+- **`dynamo_deployment`:** the default and a hostname conflict, and it also reads the
+  DynamoGraphDeployment's `status.state` and `Ready` condition. The worse of the two
+  wins. The graph is `Progressing` until the larger of `status.observedGeneration` and
+  `Ready`'s `observedGeneration` reaches `metadata.generation`; a failed reconcile moves
+  only the latter. So a failed update reads `Degraded` until a reconcile succeeds, also
+  when Dynamo retries it. A known gap, from reading Dynamo v1.5.1 and v1.6.2 and not yet
+  observed: on the Grove path Dynamo judges each PodClique, or a multinode component's
+  PodCliqueScalingGroup, by its own generation, not the PodCliqueSet's. In the window
+  after Dynamo writes a new PodCliqueSet template and before Grove updates its children,
+  the graph can report `successful` for the new generation, so the rollout can move on to
+  the next component while the graph still runs the previous spec's Pods.
 - **`compute_deployment`:** names the wait for the SSH Service's load balancer address
   `LoadBalancerPending`.
 
@@ -1158,6 +1159,15 @@ Three charts have their own:
 so it counts in the aggregate: the component stays `Progressing` until cert-manager issues
 it, and is `Degraded` while an issuance has failed. Neither chart leaves it out, because the
 Gateway serves the host no HTTPS listener without the certificate.
+
+Both report a hostname conflict through `deployments.WithHostnameConflict`. The shared
+Gateway serves a hostname from the ListenerSet that claimed it first, and marks the
+listener of a later one `Conflicted` with reason `HostnameConflict`. Argo CD has no health
+check for a ListenerSet, and keeps the HTTPRoute on a rejected one `Progressing` with no
+reason, because the Gateway writes no parent status for it. The function makes such a
+component `Degraded` with reason `HostnameConflict`. The deployment that claimed the host
+first stays as it is; once it is deleted, the later one gets the host. A condition whose
+`observedGeneration` is behind the ListenerSet's `metadata.generation` does not count.
 
 A health function must keep judging what the previous catalog revision renders, because
 the operator can see an Application deployed from it.
@@ -1172,6 +1182,8 @@ cluster:
   neither, such as `FailedMount` for one stuck in `ContainerCreating`.
 - `job_deployment` reads a failed Job for the reason Kubernetes gave up.
 - `dynamo_deployment` reads its graph.
+- `inference_deployment` and `dynamo_deployment` read their ListenerSet, unless the
+  component is already `Degraded`, `Failed` or `Unknown`, which a conflict cannot worsen.
 
 The reads of one component run under a 10-second deadline, which `ctx` carries. When the
 tree cannot be read, because argocd-server is down, the token is missing or the tree isn't
