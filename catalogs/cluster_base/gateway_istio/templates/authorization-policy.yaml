@@ -1,0 +1,36 @@
+{{- /*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+# Sends every request through ccl-gateway to bearer-authz, which decides per host.
+# Per-host rules could miss a host, or a "host:443" spelling that Istio routes but does
+# not match. While no bearer-authz replica is ready, every request gets 503.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: bearer-authz
+  namespace: gateway-system
+spec:
+  selector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: ccl-gateway
+  action: CUSTOM
+  provider:
+    # meshConfig.extensionProviders in the istio component. istiod rejects the policy
+    # while no provider has this name.
+    name: bearer-authz
+  # A request matching either rule is checked. The ports are the gateway pod's listener
+  # ports, which equal the Service ports for a Gateway istiod deploys.
+  rules:
+    # Every port but 80, including any port a ListenerSet adds later.
+    - to:
+        - operation:
+            notPorts: ["80"]
+    # Port 80, except ACME HTTP-01 challenges: they carry no token, and a host needs them
+    # to get its certificate. They reach whichever tenant routes the host on port 80, not
+    # only its owner. Istio matches the normalized path, so "/.well-known/acme-challenge/../x"
+    # is still checked.
+    - to:
+        - operation:
+            ports: ["80"]
+            notPaths: ["/.well-known/acme-challenge/*"]
