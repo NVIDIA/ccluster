@@ -19,6 +19,7 @@ import (
 
 	"github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	"github.com/NVIDIA/ccluster/catalogs"
+	"github.com/NVIDIA/ccluster/catalogs/deployments"
 )
 
 // ReasonGraphUnreadable: the DynamoGraphDeployment cannot be read, or is gone.
@@ -30,12 +31,13 @@ const (
 	graphStateFailed     = "failed"
 )
 
-// Health judges a dynamo deployment by DefaultHealth and by its DynamoGraphDeployment's
+// Health judges a dynamo deployment by DefaultHealth, by a hostname conflict on its
+// ListenerSet (see deployments.WithHostnameConflict), and by its DynamoGraphDeployment's
 // status.state and Ready condition, because Argo CD has no health check for the graph.
-// The worse health wins. When the graph cannot be read, the health stays DefaultHealth's
+// The worse health wins. When the graph cannot be read, the health stays the other two's
 // and only the reason is added.
 func Health(ctx context.Context, entry v1alpha1.ComponentEntry, observed catalogs.Observation) catalogs.Health {
-	health := catalogs.DefaultHealth(ctx, entry, observed)
+	health := deployments.WithHostnameConflict(ctx, observed, catalogs.DefaultHealth(ctx, entry, observed))
 	i := slices.IndexFunc(observed.Resources, func(r catalogs.ObservedResource) bool {
 		return r.Group == "nvidia.com" && r.Kind == "DynamoGraphDeployment" && r.Rendered()
 	})

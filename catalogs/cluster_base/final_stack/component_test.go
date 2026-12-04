@@ -59,7 +59,7 @@ func withGeneration(i *certmanagerv1.ClusterIssuer, generation int64) *certmanag
 	return i
 }
 
-// TestVerify pins the issuer to the name the catalog's Ingresses request, and passes only
+// TestVerify pins the issuer to the name the catalog's Certificates name, and passes only
 // once cert-manager reports it Ready.
 func TestVerify(t *testing.T) {
 	tests := []struct {
@@ -76,7 +76,7 @@ func TestVerify(t *testing.T) {
 			want: "ClusterIssuer acme-ca not found",
 		},
 		{
-			// A ready issuer the Ingresses do not name is no use to them.
+			// A ready issuer the Certificates do not name is no use to them.
 			name:    "another name",
 			objects: []client.Object{issuer("letsencrypt", ready(metav1.ConditionTrue, "ACMEAccountRegistered", ""))},
 			want:    "ClusterIssuer acme-ca not found",

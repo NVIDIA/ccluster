@@ -12,6 +12,7 @@ import (
 
 	"github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	"github.com/NVIDIA/ccluster/catalogs"
+	"github.com/NVIDIA/ccluster/catalogs/deployments"
 	"github.com/NVIDIA/ccluster/catalogs/deployments/deploymentstest"
 )
 
@@ -37,6 +38,7 @@ func TestHealth(t *testing.T) {
 		Health:      degraded,
 		Info:        map[string]string{catalogs.InfoStatusReason: crashLoopBackOff},
 	}
+	listenerSet, conflictedListenerSet := deploymentstest.ListenerSet("llm", "llm.gateway.plane.tenant.example.com", true)
 	dgdWithStatus := func(generation int64, status map[string]any) map[string]any {
 		// The DynamoGraphDeployment's JSON field names read best as written.
 		return map[string]any{
@@ -174,6 +176,18 @@ func TestHealth(t *testing.T) {
 			// The worker Pod cannot be read either, so its reason comes from the tree.
 			wantHealth: v1alpha1.ComponentHealthDegraded,
 			wantReason: crashLoopBackOff,
+		},
+		{
+			name:      "a hostname conflict is worse than a pending graph",
+			aggregate: "Progressing",
+			resources: catalogs.ObservedResources{graph, listenerSet},
+			reader: &deploymentstest.Reader{Objects: map[string]map[string]any{
+				"DynamoGraphDeployment/llm": dgd(2, 2, "pending", "pods_not_ready", ""),
+				"ListenerSet/llm":           conflictedListenerSet,
+			}},
+			wantHealth:  v1alpha1.ComponentHealthDegraded,
+			wantReason:  deployments.ReasonHostnameConflict,
+			wantMessage: "ListenerSet llm: another ListenerSet on the Gateway already serves",
 		},
 		{
 			name:      "an operator that does not set observedGeneration",

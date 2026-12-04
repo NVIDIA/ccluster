@@ -44,18 +44,18 @@ func New(
 }
 
 // ClusterIssuer is the name of the cert-manager ClusterIssuer this chart renders, which
-// the Ingresses of catalogs/deployments/inference_deployment and dynamo_deployment
-// request with the cert-manager.io/cluster-issuer annotation.
+// the Certificates of catalogs/deployments/inference_deployment and dynamo_deployment
+// name in their issuerRef.
 const ClusterIssuer = "acme-ca"
 
-// Verify checks that the ClusterIssuer the catalog's Ingresses request can issue: it
+// Verify checks that the ClusterIssuer the catalog's Certificates name can issue: it
 // exists under the name they hardcode, and cert-manager reports it Ready. For this
 // chart's ACME issuer, cert-manager sets Ready once it has accepted the issuer and
 // registered its account with Let's Encrypt. Ready is stored status: it stays True after
 // the cert-manager controller stops, so it does not show that the controller runs now;
 // cert_manager's Verifier checks that. Nor does it mean HTTP-01 challenges will succeed,
-// which needs the Ingress hosts to resolve publicly and port 80 of the ingress
-// LoadBalancer to be reachable from the internet.
+// which needs the deployment hosts to resolve publicly and port 80 of the shared
+// Gateway's LoadBalancer to be reachable from the internet.
 //
 // A Ready condition whose observedGeneration is behind the issuer's generation was set
 // for an earlier spec, such as before a catalog upgrade the controller has not yet
