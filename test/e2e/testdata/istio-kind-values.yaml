@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# istio sized for the kind e2e cluster, as in cclcomponentset_istio.yaml: one istiod
+# replica without autoscaling, and small requests in place of istiod's 2Gi. Everything
+# else, the bearer-authz extension provider and istio-cni included, is the chart's own.
+istiod:
+  pilot:
+    autoscaleEnabled: false
+    autoscaleMin: 1
+    replicaCount: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi

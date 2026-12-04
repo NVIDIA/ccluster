@@ -186,9 +186,9 @@ setup-test-e2e: check-kind-host ## Set up the two Kind clusters for e2e tests if
 E2E_FULL ?= false
 # go test kills the binary after 10m by default. Neither tier fits once the catalog
 # images are pulled cold, as they are in CI: the quick tier installs cluster_base three
-# times and takes about 20m there, the full tier adds Argo CD. The panic that results
-# looks like a hang in the last spec rather than a timeout.
-E2E_TIMEOUT ?= $(if $(filter true,$(E2E_FULL)),50m,30m)
+# times and the Gateway charts once, and the full tier adds Argo CD. The panic that
+# results looks like a hang in the last spec rather than a timeout.
+E2E_TIMEOUT ?= $(if $(filter true,$(E2E_FULL)),60m,40m)
 
 .PHONY: test-e2e
 test-e2e: setup-test-e2e manifests generate fmt vet ## Run the quick e2e tests (no Argo CD). Set E2E_FULL=true, or use test-e2e-full, to run everything.
@@ -437,8 +437,8 @@ init-ip: check-kind-host ## Create the infra-plane development Kind cluster if i
 
 # Every kind node shares the host kernel's per-user inotify limits. Below these, kind's
 # recommended values, the full e2e tier exhausts them and istio-cni-node crash-loops with
-# "watcher create: too many open files". The quick tier installs no catalog charts and
-# fits under a stock Linux default. This prints the environment that local and CI runs
+# "watcher create: too many open files". The quick tier runs istio only in the Gateway
+# specs, on the infra-plane cluster. This prints the environment that local and CI runs
 # must agree on, then warns on a host that is short, failing only with E2E_FULL=true.
 # It never changes the host: the e2e workflow raises the limits with sudo first. macOS
 # keeps the limits inside Docker's VM.
