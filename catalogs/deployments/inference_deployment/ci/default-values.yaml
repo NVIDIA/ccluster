@@ -5,6 +5,7 @@ name: ci-inference
 deploymentId: ci-inference
 imageUrl: registry.example.com/ci/inference:1.0.0
 domain: ci.example.com
+endpointBearerToken: ci-token
 containerPort: 8000
 resources:
   limits:

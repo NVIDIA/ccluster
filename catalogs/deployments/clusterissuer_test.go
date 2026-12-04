@@ -10,17 +10,16 @@ import (
 	"testing"
 )
 
-// TestIngressClusterIssuer checks that the Ingresses of the inference and dynamo charts
-// request the ClusterIssuer that catalogs/cluster_base/final_stack creates. Each chart
-// spells the name out, and a mismatch leaves every Ingress without a certificate.
-func TestIngressClusterIssuer(t *testing.T) {
+// TestCertificateClusterIssuer checks that the Certificates of the inference and dynamo
+// charts name the ClusterIssuer that catalogs/cluster_base/final_stack creates. The edge
+// library spells the name out, and a mismatch leaves every host without a certificate.
+func TestCertificateClusterIssuer(t *testing.T) {
 	helm := helmBinary(t)
 
 	var issuers []string
 	for _, obj := range renderChart(t, helm, filepath.Join("..", "cluster_base", "final_stack")) {
 		if obj["kind"] == "ClusterIssuer" {
-			metadata, _ := obj["metadata"].(map[string]any)
-			name, _ := metadata["name"].(string)
+			name, _ := get(obj, "metadata", "name").(string)
 			issuers = append(issuers, name)
 		}
 	}
@@ -31,21 +30,20 @@ func TestIngressClusterIssuer(t *testing.T) {
 
 	for _, chart := range []string{inferenceChart, dynamoChart} {
 		t.Run(chart, func(t *testing.T) {
-			ingresses := 0
+			certificates := 0
 			for _, obj := range renderChart(t, helm, chart, filepath.Join(chart, "ci", "default-values.yaml")) {
-				if obj["kind"] != "Ingress" {
+				if obj["kind"] != "Certificate" {
 					continue
 				}
-				ingresses++
-				metadata, _ := obj["metadata"].(map[string]any)
-				annotations, _ := metadata["annotations"].(map[string]any)
-				if got := annotations["cert-manager.io/cluster-issuer"]; got != issuer {
-					t.Errorf("Ingress %v requests ClusterIssuer %v, want %q from final_stack",
-						metadata["name"], got, issuer)
+				certificates++
+				kind, name := get(obj, "spec", "issuerRef", "kind"), get(obj, "spec", "issuerRef", "name")
+				if kind != "ClusterIssuer" || name != issuer {
+					t.Errorf("Certificate %v names %v %v, want ClusterIssuer %q from final_stack",
+						get(obj, "metadata", "name"), kind, name, issuer)
 				}
 			}
-			if ingresses == 0 {
-				t.Fatal("no Ingress rendered")
+			if certificates == 0 {
+				t.Fatal("no Certificate rendered")
 			}
 		})
 	}

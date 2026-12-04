@@ -18,11 +18,13 @@ with the control plane's kubeconfig context:
 
     python deploy.py --context <control-plane context> --namespace team-a --infra-plane edge-1
 
-Rollout takes several minutes. When it finishes, the script prints a request to try.
+Rollout takes several minutes. When it finishes, the script prints a request to try, with
+the bearer token it generated for the model server.
 Add --delete to remove the model server, then the dependencies.
 """
 
 import argparse
+import secrets
 import time
 
 from kubernetes.config import new_client_from_config
@@ -106,8 +108,11 @@ def deploy(client: CCLClient, plane: str) -> None:
     wait_finished(client, DEPENDENCIES)
 
     # The cluster's domain, <plane>.<namespace>.<base domain>; the model is served at
-    # qwen.nginx.<domain>.
+    # qwen.gateway.<domain>.
     domain = client.get_infraplane(name=plane).status.domain
+    # The Gateway's authorization service rejects every request to the host without this
+    # token. Each run sets a new one.
+    token = secrets.token_urlsafe(32)
     size = inference.Resources(cpu="2", memory="2Gi")
     client.apply_component_set(
         name=SERVICE,
@@ -130,6 +135,7 @@ def deploy(client: CCLClient, plane: str) -> None:
                     container_port=8080,
                     healthcheck="/health",
                     domain=domain,
+                    endpoint_bearer_token=token,
                     resources=inference.ResourceRequirements(limits=size, requests=size),
                     # The default scheduler: this example installs no kai-scheduler.
                     scheduler_name="",
@@ -139,10 +145,11 @@ def deploy(client: CCLClient, plane: str) -> None:
     )
     wait_finished(client, SERVICE)
 
-    print(f"\n{SERVICE} is running at https://{SERVICE}.nginx.{domain}. Try:\n")
+    print(f"\n{SERVICE} is running at https://{SERVICE}.gateway.{domain}. Try:\n")
     print(
-        f"  curl https://{SERVICE}.nginx.{domain}/v1/chat/completions"
-        " -H 'Content-Type: application/json' \\\n"
+        f"  curl https://{SERVICE}.gateway.{domain}/v1/chat/completions"
+        f" -H 'Authorization: Bearer {token}' \\\n"
+        "    -H 'Content-Type: application/json' \\\n"
         "    -d '{\"messages\": [{\"role\": \"user\","
         " \"content\": \"What is Kubernetes, in one sentence?\"}]}'"
     )
