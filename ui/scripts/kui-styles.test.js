@@ -40,11 +40,12 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-// Runs fetchKuiStyles with `lock` as the lock file, writing into dir/generated.
-async function fetchWithLock(lock, updateLock = false) {
+// Runs fetchKuiStyles with `lock` as the lock file and `options` such as updateLock, writing
+// into dir/generated.
+async function fetchWithLock(lock, options = {}) {
   const lockFile = pathToFileURL(join(dir, "kui-styles.lock.json"));
   await writeFile(lockFile, JSON.stringify(lock));
-  await fetchKuiStyles({ version, lockFile, outDir: pathToFileURL(join(dir, "generated/")), updateLock });
+  await fetchKuiStyles({ version, lockFile, outDir: pathToFileURL(join(dir, "generated/")), ...options });
 }
 
 describe("fetchKuiStyles", () => {
@@ -74,15 +75,38 @@ describe("fetchKuiStyles", () => {
     expect(await readdir(dir)).toEqual(["kui-styles.lock.json"]);
   });
 
+  it("fails on a network error, naming the URL, and writes nothing", async () => {
+    vi.mocked(fetch).mockRejectedValue(new TypeError("fetch failed"));
+
+    await expect(fetchWithLock({ [version]: pins })).rejects.toThrow(`fetching ${cdn}/base-external.css: fetch failed`);
+    expect(await readdir(dir)).toEqual(["kui-styles.lock.json"]);
+  });
+
   it("pins the files as served with updateLock, keeping other versions' pins", async () => {
     const older = { "base-external.css": sha256("a"), "components.css": sha256("b") };
 
-    await fetchWithLock({ "1.20.0": older, [version]: { "components.css": sha256("c") } }, true);
+    await fetchWithLock({ "1.20.0": older }, { updateLock: true });
 
     expect(JSON.parse(await readFile(join(dir, "kui-styles.lock.json"), "utf8"))).toEqual({
       "1.20.0": older,
       [version]: pins,
     });
     expect(await readFile(join(dir, "generated", "kui.css"), "utf8")).toContain(".button{color:blue}");
+  });
+
+  it("refuses with updateLock to replace the version's pins unless forced, and writes nothing", async () => {
+    const lock = { [version]: { ...pins, "components.css": sha256("c") } };
+
+    await expect(fetchWithLock(lock, { updateLock: true })).rejects.toThrow(
+      `kui-styles.lock.json already pins Kaizen UI Foundations ${version}: if the CDN changed a file, check the change, then re-pin with "npm run update-styles-lock -- --force" in ui/`,
+    );
+    expect(await readdir(dir)).toEqual(["kui-styles.lock.json"]);
+    expect(JSON.parse(await readFile(join(dir, "kui-styles.lock.json"), "utf8"))).toEqual(lock);
+  });
+
+  it("replaces the version's pins with updateLock and force", async () => {
+    await fetchWithLock({ [version]: { ...pins, "components.css": sha256("c") } }, { updateLock: true, force: true });
+
+    expect(JSON.parse(await readFile(join(dir, "kui-styles.lock.json"), "utf8"))).toEqual({ [version]: pins });
   });
 });
