@@ -49,8 +49,8 @@ type ComponentEntry struct {
 type ComponentSpec struct {
 	// name identifies the component within this CCLComponentSet. It is templated into
 	// the generated Argo CD Application's name, so it has to be DNS-1123. It is also the
-	// Helm release name. Charts start their object names with it, and those names must
-	// fit in 63 characters, so it is capped at 25 to leave room for the rest.
+	// Helm release name, which Helm caps at 53 characters and many charts start their
+	// object names with, so it is kept short to leave room for their suffixes.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=25

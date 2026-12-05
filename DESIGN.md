@@ -633,18 +633,11 @@ CEL validation enforces unique component names, at most 50 components, and
 `metadata.name` ≤ 63 characters — the name is used as a label value on the generated
 Applications.
 
-The schema caps each component name at 25 characters:
-
-- The component name is the Helm release name (see the generated Application, below).
-  Charts start their object names with it, and a name such as a Service's must fit in
-  63 characters.
-- `dynamo_platform`'s `dynamo-operator` subchart adds 32 characters to name its webhook
-  Service, so 25 leaves room. 25 is also under the 53 characters Helm allows a release
-  name; past that, Argo CD reports `ComparisonError` and the component never syncs.
-- Lowering the cap hits objects already stored. A longer component name passes status
-  and finalizer writes, because `maxLength` is ratcheted while `components` is
-  unchanged. `components` is an atomic list, so any edit to it is refused until that
-  component is renamed.
+The schema caps each component name at 25 characters. The name is the Helm release name,
+which Helm caps at 53, and it starts many object names (see the generated Application,
+below). 25 leaves room for suffixes such as the 32 characters `dynamo_platform` adds for
+its webhook Service. It is headroom, not a guarantee: a chart can add more, and many add
+their own name too when the component's does not contain it.
 
 Ordering is **positional** rather than a `dependsOn` graph because nothing yet needs to
 express one. If that changes, the existing list order remains a valid topological order, so
