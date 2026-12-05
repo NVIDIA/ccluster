@@ -133,12 +133,13 @@ cluster, in both tiers:
   Operator runs, holds a backend, a self-signed certificate, a ListenerSet, an HTTPRoute
   and a token Secret, all created after bearer-authz starts.
 - A client Pod outside the mesh calls the host through the Gateway's Service and expects
-  200 with the token, 401 without one or with a wrong one, the same after bearer-authz
-  restarts, and 403 once the token Secret is deleted.
+  200 with the token, 401 without one or with a wrong one, the same once bearer-authz has
+  restarted and its old Pods are gone, and 403 once the token Secret is deleted.
 
-The container removes everything it installed, then waits for the `istio-cni-node` Pods to
-stop, which removes istio-cni from the node's CNI configuration. So the other containers can
-run before or after it.
+Ginkgo runs the containers in random order, and others use the infra-plane cluster too. So
+the container uninstalls its releases and deletes their namespaces. It also checks that
+istio-cni is in the node's CNI configuration after istio's install and gone from it after
+istio's uninstall, since every later Pod on that node goes through that configuration.
 
 ### Maintaining the two tiers
 

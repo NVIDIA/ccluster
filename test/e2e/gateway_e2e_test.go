@@ -47,9 +47,9 @@ const (
 // This container tests the shared Gateway and its bearer token check on the infra-plane
 // cluster: gateway_api, istio, gateway_istio and cert_manager, then a tenant namespace
 // from namespace_base. The charts are installed from this commit with Helm, not through
-// Argo CD, which would clone the catalog at the revision the cp operator pins. Like the
-// IP operator container, it removes everything it installed, so the order Ginkgo runs the
-// containers in does not matter.
+// Argo CD, which would clone the catalog at the revision the cp operator pins. Ginkgo runs
+// the containers in random order and others use this cluster too, so AfterAll removes
+// what it installed and checks that istio-cni has left the node's CNI configuration.
 var _ = Describe("Gateway", Ordered, func() {
 	ip := utils.IP()
 	// namespaceBase is the namespace_base manifest applied for gatewayTenantNamespace.
@@ -67,6 +67,12 @@ var _ = Describe("Gateway", Ordered, func() {
 		// istio GatewayClass, and istiod before the Gateway it deploys.
 		installClusterBaseChart(ip, "gateway_api", "gateway-api", "gateway-system", "", 3*time.Minute)
 		installClusterBaseChart(ip, "istio", "istio", "istio-system", "istio-kind-values.yaml", 5*time.Minute)
+		// AfterAll checks that istio-cni has left the node's CNI configuration, which
+		// proves something only if it was there.
+		By("checking that istio-cni is in the node's CNI configuration")
+		Eventually(func(g Gomega) {
+			g.Expect(nodeCNIConfig(ip)).To(ContainSubstring("istio-cni"))
+		}, time.Minute, 2*time.Second).Should(Succeed())
 		installClusterBaseChart(ip, "gateway_istio", "gateway-istio", "gateway-system", "", 3*time.Minute,
 			"--set-string", "bearerAuthz.image="+bearerAuthzImage)
 		installClusterBaseChart(ip, "cert_manager", "cert-manager", "cert-manager",
@@ -117,13 +123,18 @@ var _ = Describe("Gateway", Ordered, func() {
 		uninstallClusterBaseChart(ip, "cert-manager", "cert-manager")
 		uninstallClusterBaseChart(ip, "gateway-istio", "gateway-system")
 		uninstallClusterBaseChart(ip, "istio", "istio-system")
-		// istio-cni-node removes istio-cni from the node's CNI configuration as it stops,
-		// and every Pod the next specs start on this cluster goes through that
+		// istio-cni-node removes istio-cni from the node's CNI configuration as it stops.
+		// Every Pod the other containers start on this cluster goes through that
 		// configuration.
-		By("waiting for istio-cni-node to stop on " + ip.Name)
-		_, _ = utils.Run(ip.Kubectl("wait", "pod", "-n", "istio-system", "-l", "k8s-app=istio-cni-node",
-			"--for=delete", "--timeout=2m"))
+		By("checking that istio-cni has left the node's CNI configuration on " + ip.Name)
+		Eventually(func(g Gomega) {
+			g.Expect(nodeCNIConfig(ip)).NotTo(ContainSubstring("istio-cni"))
+		}, 2*time.Minute, 2*time.Second).Should(Succeed())
 		uninstallClusterBaseChart(ip, "gateway-api", "gateway-system")
+
+		By("deleting the namespaces the releases were installed into")
+		_, _ = utils.Run(ip.Kubectl("delete", "namespace", "cert-manager", "gateway-system", "istio-system",
+			"--ignore-not-found", "--wait=true", "--timeout=2m"))
 	})
 
 	AfterEach(func() {
@@ -176,11 +187,23 @@ var _ = Describe("Gateway", Ordered, func() {
 	// lists, which client-go streams from a real API server as a watch-list. The fake
 	// clients of the unit tests take another path.
 	It("should go on checking the token after bearer-authz restarts", func() {
+		oldPods, err := utils.Run(ip.Kubectl("get", "pods", "-n", "gateway-system",
+			"-l", "app.kubernetes.io/name=bearer-authz", "-o", "name"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(oldPods).NotTo(BeEmpty())
+
 		By("restarting bearer-authz")
-		_, err := utils.Run(ip.Kubectl("rollout", "restart", "deployment/bearer-authz", "-n", "gateway-system"))
+		_, err = utils.Run(ip.Kubectl("rollout", "restart", "deployment/bearer-authz", "-n", "gateway-system"))
 		Expect(err).NotTo(HaveOccurred())
 		_, err = utils.Run(ip.Kubectl("rollout", "status", "deployment/bearer-authz", "-n", "gateway-system",
 			"--timeout=3m"))
+		Expect(err).NotTo(HaveOccurred())
+
+		// rollout status returns while the old Pods still answer checks through their
+		// shutdown delay. Once they are gone, every answer comes from a new Pod.
+		By("waiting for the old bearer-authz Pods to go")
+		_, err = utils.Run(ip.Kubectl(append([]string{"wait", "--for=delete", "-n", "gateway-system",
+			"--timeout=2m"}, strings.Fields(oldPods)...)...))
 		Expect(err).NotTo(HaveOccurred())
 
 		By("answering 200 with the token and 401 with a wrong one")
@@ -230,6 +253,13 @@ func expectGatewayStatus(c utils.Cluster, authorization, want string) {
 	Eventually(func(g Gomega) {
 		g.Expect(gatewayStatus(c, authorization)).To(Equal(want))
 	}, 3*time.Minute, 2*time.Second).Should(Succeed())
+}
+
+// nodeCNIConfig returns the file names and contents of the CNI configuration directory on
+// c's node, where istio-cni adds itself to the kind network plugin's configuration.
+func nodeCNIConfig(c utils.Cluster) (string, error) {
+	return utils.Run(exec.Command("docker", "exec", c.NodeContainer(),
+		"sh", "-c", "ls /etc/cni/net.d && cat /etc/cni/net.d/*"))
 }
 
 // gatewayStatus sends GET https://<gatewayHost>/ from the client Pod to the Gateway's
