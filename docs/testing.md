@@ -11,7 +11,7 @@ by changed path. See [Development](development.md) for generation and cluster se
 | --- | --- | --- |
 | Selective unit | `go test -run TestFinished ./internal/controller/cp/` | Pure rollout logic without envtest binaries. Select the relevant named test. |
 | Envtest | `make test` | Controller reconciliation against a real API server and etcd; no cluster needed. |
-| Quick e2e | `make test-e2e` | Helm deployment, operator ServiceAccount RBAC and running watch wiring for both operators, without Argo CD reconciliation. |
+| Quick e2e | `make test-e2e` | Helm deployment, operator ServiceAccount RBAC and running watch wiring for both operators, without Argo CD reconciliation; the shared Gateway's bearer token check. |
 | Full e2e | `make test-e2e-full` | Quick tier plus real Argo CD rollout, ordered release/teardown, drift repair, values updates, tenancy and istio's ignored webhook drift. |
 | Charts | `make helm-generate`, `make helm-lint`, `make helm-lint-catalogs` | Generated chart consistency and rendering, and that every catalog chart lints and renders. CI also checks the vendored Argo CD CRDs and server-side diff setting. |
 | Python | `make python-generate`, `make python-test` | Generated model consistency, example round-tripping and catalog value serialization. |
@@ -71,9 +71,9 @@ first lines show any difference. CPU and memory still differ, and timing with th
 Every kind node shares the host's per-user inotify limits, and the full tier needs kind's
 recommended values. It exhausts a stock Linux default such as 128 instances:
 `istio-cni-node` then crash-loops with `watcher create: too many open files` and the istio
-spec times out. The quick tier installs no catalog charts and fits under the defaults. So
-the check fails `make test-e2e-full` (or `E2E_FULL=true`) on a host below kind's values,
-and only warns for the quick tier and `make init`; a development cluster running catalog
+spec times out. The quick tier runs istio only in the Gateway specs, on the infra-plane
+cluster. The check fails `make test-e2e-full` (or `E2E_FULL=true`) on a host below kind's
+values, and only warns for the quick tier and `make init`; a development cluster running catalog
 components such as istio can hit the same limit. Raise them as the check prints, as the
 e2e workflow does:
 
@@ -118,6 +118,28 @@ The full tier pulls real images and waits for Argo CD convergence. Argo CD clone
 catalog over the network; a private fork needs `GITHUB_TOKEN`, as with deployment.
 The full tier can also be selected with `make test-e2e E2E_FULL=true`. CI runs it for PRs
 labelled `release`; other applicable PRs run the quick tier.
+
+### The Gateway specs
+
+`test/e2e/gateway_e2e_test.go` tests the shared Gateway and bearer-authz on the infra-plane
+cluster, in both tiers:
+
+- It installs `gateway_api`, `istio`, `gateway_istio` and `cert_manager` from the working
+  tree with Helm. Argo CD would clone them at `CATALOG_REVISION`, `main` by default, so a
+  PR's chart changes would not be what runs.
+- It builds bearer-authz from the tree and loads it into kind: the chart's default tag is
+  published only at the next release.
+- A tenant namespace from `namespace_base`, without its ServiceMonitor since no Prometheus
+  Operator runs, holds a backend, a self-signed certificate, a ListenerSet, an HTTPRoute
+  and a token Secret, all created after bearer-authz starts.
+- A client Pod outside the mesh calls the host through the Gateway's Service and expects
+  200 with the token, 401 without one or with a wrong one, the same once bearer-authz has
+  restarted and its old Pods are gone, and 403 once the token Secret is deleted.
+
+Ginkgo runs the containers in random order, and others use the infra-plane cluster too. So
+the container uninstalls its releases and deletes their namespaces. It also checks that
+istio-cni is in the node's CNI configuration after istio's install and gone from it after
+istio's uninstall, since every later Pod on that node goes through that configuration.
 
 ### Maintaining the two tiers
 

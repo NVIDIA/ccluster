@@ -180,10 +180,12 @@ func undeployIPOperator(c utils.Cluster) {
 }
 
 // installClusterBaseChart installs the catalogs/cluster_base chart dir on c as a Helm
-// release, with the values file from test/e2e/testdata. kind ships none of the platform,
-// and a chart's Verifier looks at live objects, so installing it is what stops the
-// infra-plane operator's Verified condition naming that component.
-func installClusterBaseChart(c utils.Cluster, dir, release, namespace, valuesFile string, timeout time.Duration) {
+// release, with the values file from test/e2e/testdata unless valuesFile is empty, then
+// any further helmArgs. kind ships none of the platform, and a chart's Verifier looks at
+// live objects, so installing it is what stops the infra-plane operator's Verified
+// condition naming that component.
+func installClusterBaseChart(c utils.Cluster, dir, release, namespace, valuesFile string, timeout time.Duration,
+	helmArgs ...string) {
 	GinkgoHelper()
 
 	By(fmt.Sprintf("installing the %s chart on %s", dir, c.Name))
@@ -192,10 +194,13 @@ func installClusterBaseChart(c utils.Cluster, dir, release, namespace, valuesFil
 	chartDir := filepath.Join(GinkgoT().TempDir(), dir)
 	_, err := utils.Run(exec.Command("cp", "-R", filepath.Join("catalogs", "cluster_base", dir), chartDir))
 	Expect(err).NotTo(HaveOccurred())
-	_, err = utils.Run(exec.Command("helm", "upgrade", "--install", release, chartDir,
+	args := []string{"upgrade", "--install", release, chartDir,
 		"--kube-context", c.Context(), "--dependency-update",
-		"--values", filepath.Join("test", "e2e", "testdata", valuesFile),
-		"--namespace", namespace, "--create-namespace", "--wait", "--timeout", timeout.String()))
+		"--namespace", namespace, "--create-namespace", "--wait", "--timeout", timeout.String()}
+	if valuesFile != "" {
+		args = append(args, "--values", filepath.Join("test", "e2e", "testdata", valuesFile))
+	}
+	_, err = utils.Run(exec.Command("helm", append(args, helmArgs...)...))
 	Expect(err).NotTo(HaveOccurred(), "Failed to install the %s chart on %s", dir, c.Name)
 }
 

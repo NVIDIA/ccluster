@@ -2136,8 +2136,8 @@ type: kubernetes.io/service-account-token
 				// the spec's own cleanup has had its chance to fail.
 				DeferCleanup(func() {
 					if CurrentSpecReport().Failed() {
-						dumpNamespace("istio-system")
-						dumpNamespace(meshedNamespace)
+						dumpNamespace(utils.CP(), "istio-system")
+						dumpNamespace(utils.CP(), meshedNamespace)
 					}
 				})
 
@@ -2270,9 +2270,16 @@ const (
 )
 
 // applyManifest renders one of the Go-templated manifests under test/e2e/testdata with data
-// and pipes it through `kubectl apply`. The templates are kept as YAML files rather than
-// Go string literals so they read as the manifests a user would write.
+// and pipes it through `kubectl apply` on the control-plane cluster. The templates are kept
+// as YAML files rather than Go string literals so they read as the manifests a user would
+// write.
 func applyManifest(file string, data any) {
+	GinkgoHelper()
+	applyManifestOn(utils.CP(), file, data)
+}
+
+// applyManifestOn is applyManifest on cluster c.
+func applyManifestOn(c utils.Cluster, file string, data any) {
 	GinkgoHelper()
 
 	projectDir, err := utils.GetProjectDir()
@@ -2284,10 +2291,10 @@ func applyManifest(file string, data any) {
 	var manifest strings.Builder
 	Expect(tmpl.Execute(&manifest, data)).To(Succeed(), "Failed to render manifest %s", file)
 
-	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	cmd := c.Kubectl("apply", "-f", "-")
 	cmd.Stdin = strings.NewReader(manifest.String())
 	_, err = utils.Run(cmd)
-	Expect(err).NotTo(HaveOccurred(), "Failed to apply manifest %s", file)
+	Expect(err).NotTo(HaveOccurred(), "Failed to apply manifest %s on %s", file, c.Name)
 }
 
 // applyCCLInfraPlane creates a CCLInfraPlane in crNamespace.
@@ -2389,11 +2396,11 @@ func applicationStatus(name string, message ...string) func() string {
 	}
 }
 
-// dumpNamespace writes a namespace's pods, events and container logs to the GinkgoWriter,
-// for specs whose failure lies in what Argo CD deployed rather than in the operator. The
-// previous instance's logs are what explain a crash-looping container.
-func dumpNamespace(namespace string) {
-	out, err := utils.Run(exec.Command("kubectl", "get", "pods", "-n", namespace,
+// dumpNamespace writes a namespace's pods, events and container logs on c to the
+// GinkgoWriter, for specs whose failure lies in what Argo CD or Helm deployed rather than in
+// the operator. The previous instance's logs are what explain a crash-looping container.
+func dumpNamespace(c utils.Cluster, namespace string) {
+	out, err := utils.Run(c.Kubectl("get", "pods", "-n", namespace,
 		"-o", "jsonpath={.items[*].metadata.name}"))
 	if err != nil {
 		_, _ = fmt.Fprintf(GinkgoWriter, "Failed to list pods in %s: %s\n", namespace, err)
@@ -2409,7 +2416,7 @@ func dumpNamespace(namespace string) {
 			[]string{"logs", pod, "-n", namespace, "--all-containers", "--prefix", "--tail=200", "--previous"})
 	}
 	for _, args := range commands {
-		out, err := utils.Run(exec.Command("kubectl", args...))
+		out, err := utils.Run(c.Kubectl(args...))
 		if err != nil {
 			out = err.Error()
 		}

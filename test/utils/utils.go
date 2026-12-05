@@ -43,10 +43,15 @@ func (c Cluster) Context() string {
 	return "kind-" + c.Name
 }
 
+// NodeContainer is the Docker container that is the cluster's single Kind node.
+func (c Cluster) NodeContainer() string {
+	return c.Name + "-control-plane"
+}
+
 // Server is the cluster's API server address on Kind's Docker network, where the
 // control-plane cluster's Pods can reach it.
 func (c Cluster) Server() string {
-	return "https://" + c.Name + "-control-plane:6443"
+	return "https://" + c.NodeContainer() + ":6443"
 }
 
 // Kubectl returns a kubectl command aimed at the cluster, whatever the current context.

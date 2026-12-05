@@ -153,8 +153,8 @@ with each job's inputs when changing build or generation dependencies.
 
 - `lint` covers Go and linter inputs and the Dockerfile, and runs `make check-go-version`;
   `test` and `test-e2e` cover Go, build, deployment and test inputs. `test-e2e` builds
-  every image: the suite builds the operators and workflow steps build the compute-ssh
-  launcher and bearer-authz, so a broken Dockerfile stage fails the PR rather than `main.yml`. The suite registers its infra-plane cluster with the
+  every image: the suite builds the operators and bearer-authz, and a workflow step builds
+  the compute-ssh launcher, so a broken Dockerfile stage fails the PR rather than `main.yml`. The suite registers its infra-plane cluster with the
   `ccluster` CLI it builds from `cmd/ccluster`, which the Go paths already cover.
 - `test-e2e` uses the kind and node image the Makefile pins, `KIND_VERSION` and
   `KIND_NODE_IMAGE`, as local runs do; the workflow only raises the runner's inotify
@@ -163,7 +163,8 @@ with each job's inputs when changing build or generation dependencies.
 - `test` and `test-e2e` also cover `catalogs/**`: catalog tests read `Chart.yaml`,
   values and templates, and the e2e suite installs cluster_base charts that have a
   Verifier of their own and checks that the ip operator's `Verified` condition stops
-  naming them. Before the suite, `test` fails when `go.mod` and
+  naming them, and installs the Gateway charts and checks bearer tokens through the
+  Gateway. Before the suite, `test` fails when `go.mod` and
   `go.sum` are not tidy, when `make client-generate` changes `pkg/client/`, or when
   `make manifests generate` changes anything in the tree. `make test` regenerates CRDs, RBAC and deepcopy code itself, so
   without the last check a stale CRD, RBAC role or `zz_generated.deepcopy.go` passes CI.
