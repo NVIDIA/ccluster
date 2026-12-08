@@ -23,8 +23,8 @@ import (
 )
 
 // bearerAuthzImage is the bearer-authz image the Gateway specs build from this commit and
-// load into kind. The gateway_istio chart's default names the next release's tag, which is
-// not published yet.
+// load into kind, so they check this commit's code, as they do its charts, rather than the
+// release the gateway_istio chart's default names.
 const bearerAuthzImage = "example.com/ccluster-bearer-authz:v0.0.1"
 
 const (
@@ -159,13 +159,20 @@ var _ = Describe("Gateway", Ordered, func() {
 			"Namespace": gatewayTenantNamespace, "Host": gatewayHost, "Token": gatewayToken,
 		})
 
-		// namespace_base enforces the baseline Pod Security level, which allows the
-		// injected sidecar only because istio-cni, not an init container with NET_ADMIN,
-		// sets up its traffic redirection.
-		By("waiting for the backend to run with its sidecar")
+		By("waiting for the backend to roll out")
 		_, err := utils.Run(ip.Kubectl("rollout", "status", "deployment/echo", "-n", gatewayTenantNamespace,
 			"--timeout=3m"))
 		Expect(err).NotTo(HaveOccurred())
+
+		// namespace_base enforces the baseline Pod Security level, which admits the sidecar
+		// only because istio-cni, not an init container with NET_ADMIN, redirects its
+		// traffic. Without the sidecar the checks below still pass, as nothing applies
+		// namespace_base's mesh policies.
+		By("verifying the backend runs istio-proxy as a native sidecar")
+		out, err := utils.Run(ip.Kubectl("get", "pods", "-n", gatewayTenantNamespace, "-l", "app=echo", "-o",
+			`jsonpath={.items[*].spec.initContainers[?(@.name=="istio-proxy")].restartPolicy}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Fields(out)).To(ContainElement("Always"))
 
 		By("waiting for the Gateway to accept the tenant's ListenerSet")
 		Eventually(func(g Gomega) {

@@ -68,14 +68,13 @@ and `make check-kind-host`, which `make init` and `make test-e2e` run first, pri
 kind version, node image, Docker version, CPU count and inotify limits, so two runs'
 first lines show any difference. CPU and memory still differ, and timing with them.
 
-Every kind node shares the host's per-user inotify limits, and the full tier needs kind's
-recommended values. It exhausts a stock Linux default such as 128 instances:
+Every kind node shares the host's per-user inotify limits, and the e2e tests need kind's
+recommended values. The full tier exhausts a stock Linux default such as 128 instances:
 `istio-cni-node` then crash-loops with `watcher create: too many open files` and the istio
-spec times out. The quick tier runs istio only in the Gateway specs, on the infra-plane
-cluster. The check fails `make test-e2e-full` (or `E2E_FULL=true`) on a host below kind's
-values, and only warns for the quick tier and `make init`; a development cluster running catalog
-components such as istio can hit the same limit. Raise them as the check prints, as the
-e2e workflow does:
+spec times out. The quick tier runs istio-cni too, in the Gateway specs. So the check fails
+both tiers on a host below kind's values, and only warns for `make init`; a development
+cluster running catalog components such as istio can hit the same limit. Raise them as the
+check prints, as the e2e workflow does:
 
 ```bash
 sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
@@ -127,11 +126,11 @@ cluster, in both tiers:
 - It installs `gateway_api`, `istio`, `gateway_istio` and `cert_manager` from the working
   tree with Helm. Argo CD would clone them at `CATALOG_REVISION`, `main` by default, so a
   PR's chart changes would not be what runs.
-- It builds bearer-authz from the tree and loads it into kind: the chart's default tag is
-  published only at the next release.
+- It builds bearer-authz from the tree and loads it into kind, for the same reason: the
+  chart's default image is a release's, not this commit's.
 - A tenant namespace from `namespace_base`, without its ServiceMonitor since no Prometheus
-  Operator runs, holds a backend, a self-signed certificate, a ListenerSet, an HTTPRoute
-  and a token Secret, all created after bearer-authz starts.
+  Operator runs, holds a backend with an istio-proxy sidecar, a self-signed certificate, a
+  ListenerSet, an HTTPRoute and a token Secret, all created after bearer-authz starts.
 - A client Pod outside the mesh calls the host through the Gateway's Service and expects
   200 with the token, 401 without one or with a wrong one, the same once bearer-authz has
   restarted and its old Pods are gone, and 403 once the token Secret is deleted.

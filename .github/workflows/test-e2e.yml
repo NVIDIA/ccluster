@@ -45,10 +45,10 @@ jobs:
       #
       # Every kind node shares the runner's per-user inotify limits. The runner's default
       # instance limit runs out once both clusters carry the full tier's workloads, and
-      # istio-cni-node then crash-loops with "watcher create: too many open files". These
-      # are the values kind's known-issues page recommends; a higher limit is kept.
-      # make check-kind-host, which test-e2e runs first, fails the full tier on a host still
-      # below them and warns on the quick tier, which fits under the runner's defaults.
+      # istio-cni-node then crash-loops with "watcher create: too many open files". The
+      # quick tier runs istio-cni too, in its Gateway specs. These are the values kind's
+      # known-issues page recommends; a higher limit is kept. make check-kind-host, which
+      # test-e2e runs first, fails either tier on a host still below them.
       - name: Raise inotify limits for kind
         run: |
           for setting in fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288; do

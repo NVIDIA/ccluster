@@ -171,6 +171,8 @@ KIND_CLUSTER_E2E_IP ?= ccluster-test-e2e-ip
 # The ip cluster is created first, so `kind create` leaves the current kubeconfig
 # context on the cp cluster, which is the one the e2e specs use by default.
 .PHONY: setup-test-e2e
+# Both tiers run istio-cni, so check-kind-host fails them on a host that is short.
+setup-test-e2e: INOTIFY_REQUIRED := true
 setup-test-e2e: check-kind-host ## Set up the two Kind clusters for e2e tests if they do not exist.
 	$(call kind-create-cluster,$(KIND_CLUSTER_E2E_IP))
 	$(call kind-create-cluster,$(KIND_CLUSTER_E2E_CP))
@@ -437,16 +439,16 @@ init-ip: check-kind-host ## Create the infra-plane development Kind cluster if i
 
 # Every kind node shares the host kernel's per-user inotify limits. Below these, kind's
 # recommended values, the full e2e tier exhausts them and istio-cni-node crash-loops with
-# "watcher create: too many open files". The quick tier runs istio only in the Gateway
-# specs, on the infra-plane cluster. This prints the environment that local and CI runs
-# must agree on, then warns on a host that is short, failing only with E2E_FULL=true.
-# It never changes the host: the e2e workflow raises the limits with sudo first. macOS
-# keeps the limits inside Docker's VM.
+# "watcher create: too many open files". The quick tier runs istio-cni too, in the Gateway
+# specs. This prints the environment that local and CI runs must agree on, then, on a
+# host that is short, fails the e2e targets (setup-test-e2e sets INOTIFY_REQUIRED) and
+# warns for `make init`. It never changes the host: the e2e workflow raises the limits
+# with sudo first. macOS keeps the limits inside Docker's VM.
 INOTIFY_MIN_INSTANCES ?= 512
 INOTIFY_MIN_WATCHES ?= 524288
 
 .PHONY: check-kind-host
-check-kind-host: kind ## Print the kind environment and check the host's inotify limits, failing only with E2E_FULL=true.
+check-kind-host: kind ## Print the kind environment and check the host's inotify limits, failing only for the e2e tests.
 	@echo "kind:       $$("$(KIND)" version)"
 	@echo "node image: $(KIND_NODE_IMAGE)"
 	@echo "docker:     $$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unavailable)"
@@ -456,10 +458,10 @@ check-kind-host: kind ## Print the kind environment and check the host's inotify
 		watches=$$(cat /proc/sys/fs/inotify/max_user_watches); \
 		echo "inotify:    max_user_instances=$$instances max_user_watches=$$watches"; \
 		if [ "$$instances" -lt $(INOTIFY_MIN_INSTANCES) ] || [ "$$watches" -lt $(INOTIFY_MIN_WATCHES) ]; then \
-			echo "The inotify limits are below kind's recommended values, which the full e2e tier" >&2; \
+			echo "The inotify limits are below kind's recommended values, which the e2e tests" >&2; \
 			echo "and a cluster running catalog components such as istio need. Raise them with:" >&2; \
 			echo "  sudo sysctl -w fs.inotify.max_user_instances=$(INOTIFY_MIN_INSTANCES) fs.inotify.max_user_watches=$(INOTIFY_MIN_WATCHES)" >&2; \
-			$(if $(filter true,$(E2E_FULL)),exit 1,echo "Continuing: only the full e2e tier (E2E_FULL=true) fails on this." >&2); \
+			$(if $(filter true,$(INOTIFY_REQUIRED)),exit 1,echo "Continuing: only the e2e tests fail on this." >&2); \
 		fi; \
 	else \
 		echo "inotify:    not readable on this host; skipped"; \
