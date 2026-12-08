@@ -134,33 +134,39 @@ boundary. See [Installation: command line](docs/installation.md#command-line) fo
 
 Serve [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) with
 [llama.cpp](https://github.com/ggml-org/llama.cpp) on CPU, so no GPU is needed, using the
-Python SDK. The cluster needs DNS publishing and an ingress load balancer reachable from the
-internet, so that it can get a TLS certificate from Let's Encrypt, and the resource metrics
-API; the quickstarts' [prerequisites](examples/quickstart/#before-you-start) say how to get
+Python SDK. The cluster needs DNS publishing and a load balancer for its shared Gateway
+reachable from the internet, so that it can get a TLS certificate from Let's Encrypt, and
+the resource metrics API; the quickstarts' [prerequisites](examples/quickstart/#before-you-start) say how to get
 each.
 
 **1. Install the infra-plane dependencies (auto-mode),** rolled out in the order listed:
 
 ```python
+import secrets
 from kubernetes.config import new_client_from_config
 from ccluster import catalogs
 from ccluster.catalogs.cluster_base import (
-    argo_rollouts, cert_manager, final_stack, ingress_nginx, istio, keda, kube_prometheus_stack,
+    argo_rollouts, cert_manager, final_stack, gateway_api, gateway_istio, istio, keda,
+    kube_prometheus_stack,
 )
 from ccluster.catalogs.deployments import inference_deployment as inference
 from ccluster.client import CCLClient
 
 client = CCLClient("team-a", api_client=new_client_from_config(context="<control-plane context>"))
+# cert-manager with Gateway API support: final-stack's issuer solves through the shared Gateway.
+gateway_support = cert_manager.Values(cert_manager=cert_manager.ChartValues(
+    config=cert_manager.ControllerConfig(gateway_api=cert_manager.Toggle(enabled=True))))
 client.apply_component_set(name="dependencies", components=[
-    catalogs.component(name, "edge-1", chart, namespace)
-    for name, chart, namespace in [
-        ("kube-prometheus-stack", kube_prometheus_stack.CHART, "prometheus"),
-        ("istio", istio.CHART, "istio-system"),
-        ("cert-manager", cert_manager.CHART, "cert-manager"),
-        ("ingress-nginx", ingress_nginx.CHART, "ingress-nginx"),
-        ("final-stack", final_stack.CHART, "final-stack"),
-        ("keda", keda.CHART, "keda"),
-        ("argo-rollouts", argo_rollouts.CHART, "argo-rollouts"),
+    catalogs.component(name, "edge-1", chart, namespace, values)
+    for name, chart, namespace, values in [
+        ("kube-prometheus-stack", kube_prometheus_stack.CHART, "prometheus", None),
+        ("gateway-api", gateway_api.CHART, "gateway-system", None),
+        ("istio", istio.CHART, "istio-system", None),
+        ("gateway-istio", gateway_istio.CHART, "gateway-system", None),
+        ("cert-manager", cert_manager.CHART, "cert-manager", gateway_support),
+        ("final-stack", final_stack.CHART, "final-stack", None),
+        ("keda", keda.CHART, "keda", None),
+        ("argo-rollouts", argo_rollouts.CHART, "argo-rollouts", None),
     ]
 ])
 ```
@@ -170,6 +176,7 @@ returns `True`. Every catalog chart has typed values:
 
 ```python
 domain = client.get_infraplane(name="edge-1").status.domain
+token = secrets.token_urlsafe(32)  # the Gateway rejects requests to the model without it
 size = inference.Resources(cpu="2", memory="2Gi")
 client.apply_component_set(name="qwen", components=[
     catalogs.component("qwen", "edge-1", inference.CHART, "qwen", inference.Values(
@@ -182,16 +189,20 @@ client.apply_component_set(name="qwen", components=[
         container_port=8080,
         healthcheck="/health",
         domain=domain,
+        endpoint_bearer_token=token,
         resources=inference.ResourceRequirements(limits=size, requests=size),
         scheduler_name="",  # the default scheduler; kai-scheduler is not installed here
     )),
 ])
+print(token)
 ```
 
-**3. Ask it something:**
+**3. Ask it something,** with the token step 2 printed:
 
 ```bash
-curl https://qwen.gateway.<domain>/v1/chat/completions -H 'Content-Type: application/json' \
+TOKEN=<token>
+curl https://qwen.gateway.<domain>/v1/chat/completions -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
   -d '{"messages": [{"role": "user", "content": "What is Kubernetes, in one sentence?"}]}'
 ```
 

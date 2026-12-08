@@ -30,22 +30,17 @@ func TestEndpointValidate(t *testing.T) {
 		{name: "no domain", edit: func(e *deployments.Endpoint) { e.Domain = "" }, wantErr: deployments.ErrMissingValue},
 		{
 			name:    "no token",
-			edit:    func(e *deployments.Endpoint) { e.EndpointBearerToken = nil },
-			wantErr: deployments.ErrMissingValue,
-		},
-		{
-			name:    "empty token",
-			edit:    func(e *deployments.Endpoint) { e.EndpointBearerToken = new("") },
+			edit:    func(e *deployments.Endpoint) { e.EndpointBearerToken = "" },
 			wantErr: deployments.ErrMissingValue,
 		},
 		{
 			name:    "token with a space",
-			edit:    func(e *deployments.Endpoint) { e.EndpointBearerToken = new("s3cret token") },
+			edit:    func(e *deployments.Endpoint) { e.EndpointBearerToken = "s3cret token" },
 			wantErr: deployments.ErrInvalidValue,
 		},
 		{
 			name:    "token with a trailing newline",
-			edit:    func(e *deployments.Endpoint) { e.EndpointBearerToken = new("s3cret\n") },
+			edit:    func(e *deployments.Endpoint) { e.EndpointBearerToken = "s3cret\n" },
 			wantErr: deployments.ErrInvalidValue,
 		},
 		{
@@ -65,7 +60,7 @@ func TestEndpointValidate(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			endpoint := deployments.Endpoint{Domain: "edge-1.team-a.example.com", EndpointBearerToken: new("s3cret")}
+			endpoint := deployments.Endpoint{Domain: "edge-1.team-a.example.com", EndpointBearerToken: "s3cret"}
 			tt.edit(&endpoint)
 			err := endpoint.Validate()
 			if tt.wantErr == nil && err != nil || tt.wantErr != nil && !errors.Is(err, tt.wantErr) {

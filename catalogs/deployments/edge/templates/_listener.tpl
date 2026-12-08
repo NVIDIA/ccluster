@@ -20,6 +20,10 @@ kind: Certificate
 metadata:
   name: {{ .Values.name }}-tls
   namespace: {{ .Release.Namespace }}
+  labels:
+    # Selects acme-ca's solver through the Gateway; a Certificate without it, such as an
+    # Ingress's, solves through the nginx ingress class.
+    ccluster.nvidia.com/acme-solver: gateway
 spec:
   secretName: {{ .Values.name }}-tls
   dnsNames:

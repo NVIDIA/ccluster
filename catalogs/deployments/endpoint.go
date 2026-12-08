@@ -37,7 +37,7 @@ type Endpoint struct {
 	// header is not "Bearer <token>". Required, without a space, tab, CR or LF: the
 	// authorization service denies every request to a host without a valid token, so
 	// Validate rejects a missing or malformed one and the chart fails to render with it.
-	EndpointBearerToken *string `json:"endpointBearerToken,omitempty"`
+	EndpointBearerToken string `json:"endpointBearerToken"`
 
 	// GatewayImplementation is the Gateway API implementation behind the cluster's
 	// shared Gateway, and selects its templates in catalogs/deployments/edge. It must
@@ -51,15 +51,11 @@ type Endpoint struct {
 // authorization service never accepts, a certificate authority the Gateway cannot check
 // clients against, and an implementation the edge library has no templates for.
 func (e Endpoint) Validate() error {
-	token := ""
-	if e.EndpointBearerToken != nil {
-		token = *e.EndpointBearerToken
-	}
 	errs := []error{
-		MissingError(Missing(Field{"domain", e.Domain}, Field{"endpointBearerToken", token})),
+		MissingError(Missing(Field{"domain", e.Domain}, Field{"endpointBearerToken", e.EndpointBearerToken})),
 		e.GatewayImplementation.Validate(),
 	}
-	if strings.ContainsAny(token, " \t\r\n") {
+	if strings.ContainsAny(e.EndpointBearerToken, " \t\r\n") {
 		errs = append(errs, fmt.Errorf("%w: endpointBearerToken may not contain a space, tab, CR or LF",
 			ErrInvalidValue))
 	}

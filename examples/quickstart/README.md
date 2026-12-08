@@ -7,8 +7,8 @@ served by [llama.cpp](https://github.com/ggml-org/llama.cpp) on CPU, so no GPU i
 It is deployed as two component sets, each rolled out in order:
 
 1. `dependencies`: the infra-plane dependencies the model server needs, installed by the
-   control plane (auto-mode): Prometheus, Istio, cert-manager, ingress-nginx, the Let's
-   Encrypt issuer, KEDA and Argo Rollouts.
+   control plane (auto-mode): Prometheus, the Gateway API CRDs, Istio and its shared
+   Gateway, cert-manager, the Let's Encrypt issuer, KEDA and Argo Rollouts.
 2. `qwen`: the model server.
 
 | Directory | Uses | Register | Deploy |
@@ -28,16 +28,17 @@ It is deployed as two component sets, each rolled out in order:
   for the Go one, Go 1.21 or newer.
 - The control plane publishes DNS for its clusters; see
   [Installation: DNS](../../docs/installation.md#dns). For a local trial, you can skip
-  public DNS and use the [private ingress IP example](#4-ask-it-something).
+  public DNS and call the model server through a
+  [port-forward](#4-ask-it-something).
 - The infra-plane cluster supports LoadBalancer Services, as managed Kubernetes on any
-  cloud does, and its ingress load balancer is reachable from the internet on ports 80 and
-  443, so that Let's Encrypt can issue the model server's certificate. A kind or
+  cloud does, and the shared Gateway's load balancer is reachable from the internet on
+  ports 80 and 443, so that Let's Encrypt can issue the model server's certificate. A kind or
   bare-metal cluster has no LoadBalancer implementation of its own: run
   [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) on kind,
-  or [MetalLB](https://metallb.io/). Without one, the ingress-nginx Service never gets an
+  or [MetalLB](https://metallb.io/). Without one, the Gateway's Service never gets an
   address and the dependencies never finish.
 - The infra-plane cluster serves the resource metrics API, which the autoscalers of
-  istiod and ingress-nginx read: `kubectl --context "$IP" top nodes` prints usage. GKE and
+  istiod and the shared Gateway read: `kubectl --context "$IP" top nodes` prints usage. GKE and
   AKS serve it; on EKS, kubeadm or kind, install metrics-server in step 2.
 - On GKE, the `istio` component needs `istio-cni.cni.cniBinDir: /home/kubernetes/bin`.
   GKE's default Container-Optimized OS nodes mount the standard `/opt/cni/bin` read-only,

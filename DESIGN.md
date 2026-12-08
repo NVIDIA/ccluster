@@ -322,7 +322,11 @@ needs beyond them, such as Istio's DestinationRule, the Service's `appProtocol` 
 scale-from-zero query, lives in the library's `templates/<implementation>/`, selected by
 the `gatewayImplementation` value; `istio` is the only one so far, and the charts refuse to
 render for any other. The Gateway's name, namespace and `http` listener stay the same for
-every implementation, so the common objects and the `acme-ca` solver do not change.
+every implementation, so the common objects and the `acme-ca` solver do not change. The
+Certificate's label `ccluster.nvidia.com/acme-solver: gateway` selects that solver, which
+answers HTTP-01 on the `http` listener. A Certificate without the label, such as the one
+cert-manager creates for a platform chart's Ingress under `*.nginx.<domain>`, solves
+through the nginx ingress class, because that is where its host's DNS record leads.
 The host leaves out the namespace, so deployments on one plane
 need distinct names; nothing yet enforces it. Naming the record after the label, rather
 than claiming all of `*.<domain>` for one LoadBalancer, lets any chart expose another under
@@ -624,7 +628,7 @@ A component knows its chart directory and nothing else: its name, its namespace 
 position in the rollout are all the caller's, because they are deployment choices rather
 than facts about the chart. `catalogs/cluster_base.Components(infraPlane)` writes down one
 plausible set of all three — sample names and namespaces, chart defaults for every values
-struct, and the rollout order carried over from the legacy Python catalog's sync waves — so that a caller has something to copy rather than an empty page.
+struct but cert-manager's, whose Gateway API support `final_stack`'s `acme-ca` needs, and the rollout order carried over from the legacy Python catalog's sync waves — so that a caller has something to copy rather than an empty page.
 
 **None of this is enforced at admission.** The CRD's `values` is as untyped as it ever was, so
 a hand-written `CCLComponentSet` bypasses the typed layer entirely and is forwarded to Helm

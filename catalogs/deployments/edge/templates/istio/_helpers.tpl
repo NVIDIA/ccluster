@@ -12,7 +12,10 @@ SPDX-License-Identifier: Apache-2.0
 
 {{/* istio_requests_total that the Gateway reports for the Service. It keeps
      destination_service_name and destination_service_namespace while the Service has no
-     endpoints, when the Gateway answers 503 with response_flags UH. Requests the
+     endpoints, when the Gateway answers 503 with response_flags UH. A gateway reports as
+     reporter="source", from its own namespace; the filter on both leaves out what a
+     meshed client or the deployment's own sidecar reports, so only requests through the
+     shared Gateway count, as only requests through the Ingress did before. Requests the
      Gateway's authorization service denied carry response_flags UAEX and are left out,
      so a client without the bearer token can neither wake the deployment nor keep it
      running. The envoy-stats PodMonitor of catalogs/cluster_base/kube_prometheus_stack
@@ -21,6 +24,8 @@ SPDX-License-Identifier: Apache-2.0
 sum(
   rate(
     istio_requests_total{
+      reporter="source",
+      source_workload_namespace="gateway-system",
       destination_service_namespace="{{ .Release.Namespace }}",
       destination_service_name="{{ .Values.name }}",
       response_flags!~".*UAEX.*"

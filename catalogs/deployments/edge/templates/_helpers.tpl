@@ -31,9 +31,11 @@ the implementation's, so an including chart never names one.
 {{- default (printf "%s.gateway.%s" .Values.name .Values.domain) .Values.deploymentUrl -}}
 {{- end -}}
 
-{{/* The Gateway implementation to render for; fails on one with no templates here. */}}
+{{/* The Gateway implementation to render for, istio when unset; fails on one with no
+     templates here. A null in the values removes the chart's default, so the default is
+     repeated here. */}}
 {{- define "edge.gatewayImplementation" -}}
-{{- $implementation := toString .Values.gatewayImplementation -}}
+{{- $implementation := .Values.gatewayImplementation | default "istio" | toString -}}
 {{- if not (has $implementation (list "istio")) -}}
 {{- fail (printf "gatewayImplementation %q is not supported; the chart supports istio" $implementation) -}}
 {{- end -}}

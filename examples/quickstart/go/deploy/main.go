@@ -13,11 +13,11 @@ SPDX-License-Identifier: Apache-2.0
 //     control plane (auto-mode).
 //  2. "qwen": the model server.
 //
-// The cluster must be registered, the control plane must publish DNS for it, its ingress
-// load balancer must be reachable from the internet, for the Let's Encrypt certificate,
-// and it must serve the resource metrics API, which the autoscalers of istiod and
-// ingress-nginx read. From the repository root, with the control plane's kubeconfig
-// context:
+// The cluster must be registered, the control plane must publish DNS for it, its shared
+// Gateway's load balancer must be reachable from the internet, for the Let's Encrypt
+// certificate, and it must serve the resource metrics API, which the autoscalers of
+// istiod and the shared Gateway read. From the repository root, with the control plane's
+// kubeconfig context:
 //
 //	go run ./examples/quickstart/go/deploy -context <control-plane context> \
 //	    -namespace team-a -infra-plane edge-1
@@ -44,7 +44,8 @@ import (
 	argorollouts "github.com/NVIDIA/ccluster/catalogs/cluster_base/argo_rollouts"
 	certmanager "github.com/NVIDIA/ccluster/catalogs/cluster_base/cert_manager"
 	finalstack "github.com/NVIDIA/ccluster/catalogs/cluster_base/final_stack"
-	ingressnginx "github.com/NVIDIA/ccluster/catalogs/cluster_base/ingress_nginx"
+	gatewayapi "github.com/NVIDIA/ccluster/catalogs/cluster_base/gateway_api"
+	gatewayistio "github.com/NVIDIA/ccluster/catalogs/cluster_base/gateway_istio"
 	"github.com/NVIDIA/ccluster/catalogs/cluster_base/istio"
 	"github.com/NVIDIA/ccluster/catalogs/cluster_base/keda"
 	kubeprometheusstack "github.com/NVIDIA/ccluster/catalogs/cluster_base/kube_prometheus_stack"
@@ -100,15 +101,22 @@ func main() {
 
 func deploy(ctx context.Context, client *cclclient.Client, plane string) error {
 	// The dependencies, in the order and namespaces the catalog expects: Prometheus's
-	// CRDs and server, Istio's traffic rules, cert-manager and the Let's Encrypt issuer in
-	// final-stack for TLS, the ingress controller, KEDA for autoscaling and Argo Rollouts
-	// to run the pods.
+	// CRDs and server, the Gateway API CRDs, Istio's traffic rules and the shared Gateway
+	// it serves, cert-manager and the Let's Encrypt issuer in final-stack for TLS, KEDA for
+	// autoscaling and Argo Rollouts to run the pods.
 	dependencyComponents, err := components(plane, []named{
 		{"kube-prometheus-stack", entry(kubeprometheusstack.New("prometheus", kubeprometheusstack.Values{}))},
+		{gatewayapi.Name, entry(gatewayapi.New("gateway-system", gatewayapi.Values{}))},
 		// On GKE: istio.Values{IstioCNI: &istio.IstioCNI{CNI: &istio.CNI{CNIBinDir: new(istio.CNIBinDirGKE)}}}
 		{"istio", entry(istio.New("istio-system", istio.Values{}))},
-		{"cert-manager", entry(certmanager.New("cert-manager", certmanager.Values{}))},
-		{"ingress-nginx", entry(ingressnginx.New("ingress-nginx", ingressnginx.Values{}))},
+		{gatewayistio.Name, entry(gatewayistio.New("gateway-system", gatewayistio.Values{}))},
+		// Gateway API support on: final-stack's acme-ca issues the model server's
+		// certificate through the shared Gateway.
+		{"cert-manager", entry(certmanager.New("cert-manager", certmanager.Values{
+			CertManager: &certmanager.ChartValues{Config: &certmanager.ControllerConfig{
+				GatewayAPI: &certmanager.Toggle{Enabled: new(true)},
+			}},
+		}))},
 		{"final-stack", entry(finalstack.New("final-stack", finalstack.Values{}))},
 		{"keda", entry(keda.New("keda", keda.Values{}))},
 		{"argo-rollouts", entry(argorollouts.New("argo-rollouts", argorollouts.Values{}))},
@@ -150,7 +158,7 @@ func deploy(ctx context.Context, client *cclclient.Client, plane string) error {
 				"--host", "0.0.0.0",
 				"--port", "8080",
 			},
-			Endpoint:      deployments.Endpoint{Domain: domain, EndpointBearerToken: &token},
+			Endpoint:      deployments.Endpoint{Domain: domain, EndpointBearerToken: token},
 			ContainerPort: 8080,
 			Healthcheck:   new("/health"),
 		}))},

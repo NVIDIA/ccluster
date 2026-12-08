@@ -59,9 +59,8 @@ type Values struct {
 	// Name names the DynamoGraphDeployment and the objects around it. Required.
 	Name string `json:"name"`
 
-	// DeploymentID identifies the deployment across revisions. It labels every object
-	// the chart creates as platform.centml.ai/deployment-id and isolates the
-	// deployment's metrics. Required.
+	// DeploymentID identifies the deployment across revisions. It is set on the pods as
+	// platform.centml.ai/deployment-id and isolates the deployment's metrics. Required.
 	DeploymentID string `json:"deploymentId"`
 
 	// ImageURL is the Dynamo runtime image for the Frontend and every worker, for

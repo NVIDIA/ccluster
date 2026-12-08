@@ -25,10 +25,8 @@ const ReasonHostnameConflict = "HostnameConflict"
 
 // WithHostnameConflict returns health, or Degraded with ReasonHostnameConflict if that is
 // worse and the Gateway rejected the listener of the ListenerSet that
-// catalogs/deployments/edge renders. The Gateway gives a hostname to the ListenerSet that
-// claimed it first, so the deployment created later is the one rejected. Argo CD has no
-// health check for a ListenerSet, and keeps the HTTPRoute on a rejected one Progressing
-// with no reason, because the Gateway writes no parent status for it.
+// catalogs/deployments/edge renders. DESIGN.md §7, "Component health", says why Argo CD
+// cannot report this itself.
 //
 // It reads the ListenerSet only when a conflict would change health. It returns health
 // unchanged when the tree has no ListenerSet, as for a revision that rendered an Ingress,

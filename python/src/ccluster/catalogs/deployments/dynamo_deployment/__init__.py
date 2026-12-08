@@ -348,9 +348,8 @@ class Values(BaseModel):
     """
     deployment_id: Annotated[str, Field(alias="deploymentId")]
     """
-    DeploymentID identifies the deployment across revisions. It labels every object
-    the chart creates as platform.centml.ai/deployment-id and isolates the
-    deployment's metrics. Required.
+    DeploymentID identifies the deployment across revisions. It is set on the pods as
+    platform.centml.ai/deployment-id and isolates the deployment's metrics. Required.
     """
     image_url: Annotated[str, Field(alias="imageUrl")]
     """
@@ -394,9 +393,7 @@ class Values(BaseModel):
     clients for certificates. Validate rejects a non-empty value, and the chart fails
     to render with one, rather than serve the deployment without the check.
     """
-    endpoint_bearer_token: Annotated[str | None, Field(alias="endpointBearerToken")] = (
-        None
-    )
+    endpoint_bearer_token: Annotated[str, Field(alias="endpointBearerToken")]
     """
     EndpointBearerToken is stored in the Secret <name>-bearer-token, from which the
     Gateway's authorization service rejects requests to the host whose Authorization

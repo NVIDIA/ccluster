@@ -11,9 +11,9 @@ deployed in two component sets, each rolled out in order:
 2. "qwen": the model server.
 
 Prerequisites: the cluster is registered, with register.py or `ccluster register`; the
-control plane publishes DNS for it; its ingress load balancer is reachable from the
-internet, for the Let's Encrypt certificate; it serves the resource metrics API, which
-the autoscalers of istiod and ingress-nginx read; and `pip install ccluster-py`. Then,
+control plane publishes DNS for it; its shared Gateway's load balancer is reachable from
+the internet, for the Let's Encrypt certificate; it serves the resource metrics API, which
+the autoscalers of istiod and the shared Gateway read; and `pip install ccluster-py`. Then,
 with the control plane's kubeconfig context:
 
     python deploy.py --context <control-plane context> --namespace team-a --infra-plane edge-1
@@ -35,7 +35,8 @@ from ccluster.catalogs.cluster_base import (
     argo_rollouts,
     cert_manager,
     final_stack,
-    ingress_nginx,
+    gateway_api,
+    gateway_istio,
     istio,
     keda,
     kube_prometheus_stack,
@@ -84,24 +85,32 @@ def wait_deleted(client: CCLClient, name: str) -> None:
 
 
 def deploy(client: CCLClient, plane: str) -> None:
+    # cert-manager with Gateway API support: final-stack's acme-ca issues the model server's
+    # certificate through the shared Gateway.
+    gateway_support = cert_manager.Values(
+        cert_manager=cert_manager.ChartValues(
+            config=cert_manager.ControllerConfig(gateway_api=cert_manager.Toggle(enabled=True))
+        )
+    )
     # The dependencies, in the order and namespaces the catalog expects: Prometheus's CRDs
-    # and server, Istio's traffic rules, cert-manager and the Let's Encrypt issuer in
-    # final-stack for TLS, the ingress controller, KEDA for autoscaling and Argo Rollouts
-    # to run the pods.
+    # and server, the Gateway API CRDs, Istio's traffic rules and the shared Gateway it
+    # serves, cert-manager and the Let's Encrypt issuer in final-stack for TLS, KEDA for
+    # autoscaling and Argo Rollouts to run the pods.
     client.apply_component_set(
         name=DEPENDENCIES,
         components=[
-            catalogs.component(name, plane, chart, namespace)
-            for name, chart, namespace in [
-                ("kube-prometheus-stack", kube_prometheus_stack.CHART, "prometheus"),
+            catalogs.component(name, plane, chart, namespace, values)
+            for name, chart, namespace, values in [
+                ("kube-prometheus-stack", kube_prometheus_stack.CHART, "prometheus", None),
+                ("gateway-api", gateway_api.CHART, "gateway-system", None),
                 # On GKE, give istio the values istio.Values(istio_cni=istio.IstioCNI(
                 #     cni=istio.CNI(cni_bin_dir="/home/kubernetes/bin"))).
-                ("istio", istio.CHART, "istio-system"),
-                ("cert-manager", cert_manager.CHART, "cert-manager"),
-                ("ingress-nginx", ingress_nginx.CHART, "ingress-nginx"),
-                ("final-stack", final_stack.CHART, "final-stack"),
-                ("keda", keda.CHART, "keda"),
-                ("argo-rollouts", argo_rollouts.CHART, "argo-rollouts"),
+                ("istio", istio.CHART, "istio-system", None),
+                ("gateway-istio", gateway_istio.CHART, "gateway-system", None),
+                ("cert-manager", cert_manager.CHART, "cert-manager", gateway_support),
+                ("final-stack", final_stack.CHART, "final-stack", None),
+                ("keda", keda.CHART, "keda", None),
+                ("argo-rollouts", argo_rollouts.CHART, "argo-rollouts", None),
             ]
         ],
     )

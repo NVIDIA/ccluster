@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 package deployments
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"path/filepath"
@@ -119,10 +120,8 @@ func TestBearerTokenSecret(t *testing.T) {
 			defaults := filepath.Join(tt.chart, "ci", "default-values.yaml")
 			objects := renderChart(t, helm, tt.chart, defaults, writeValues(t, "endpointBearerToken: "+token))
 			secret := find(t, objects, "Secret", tt.name+"-bearer-token")
-			if !isBearerTokenSecret(secret) {
-				t.Errorf("Secret labels = %v, want ccluster.nvidia.com/bearer-token: \"true\"",
-					get(secret, "metadata", "labels"))
-			}
+			wantEqual(t, "Secret label ccluster.nvidia.com/bearer-token",
+				get(secret, "metadata", "labels", "ccluster.nvidia.com/bearer-token"), "true")
 			wantEqual(t, "Secret annotations", get(secret, "metadata", "annotations"),
 				map[string]any{"ccluster.nvidia.com/host": tt.name + ".gateway.ci.example.com"})
 			wantEqual(t, "Secret data", secret["data"],
@@ -183,15 +182,25 @@ func TestEndpointCertificateAuthorityFailsRender(t *testing.T) {
 	}
 }
 
-// TestGatewayImplementation: the charts fail on an implementation the edge library has
-// no templates for, rather than render a deployment without that implementation's
-// objects.
+// TestGatewayImplementation: a null implementation, which the Python models send for an
+// unset field, renders istio's objects. The charts fail on an implementation the edge
+// library has no templates for, rather than render a deployment without that
+// implementation's objects.
 func TestGatewayImplementation(t *testing.T) {
 	helm := helmBinary(t)
 	for _, tt := range edgeCharts {
 		t.Run(tt.chart, func(t *testing.T) {
-			_, err := helmTemplate(t, helm, tt.chart, filepath.Join(tt.chart, "ci", "default-values.yaml"),
-				writeValues(t, "gatewayImplementation: envoy-gateway"))
+			defaults := filepath.Join(tt.chart, "ci", "default-values.yaml")
+			want, err := helmTemplate(t, helm, tt.chart, defaults)
+			if err != nil {
+				t.Fatalf("helm template: %v", err)
+			}
+			got, err := helmTemplate(t, helm, tt.chart, defaults, writeValues(t, "gatewayImplementation: null"))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Errorf("with gatewayImplementation null, helm template error = %v, want istio's objects", err)
+			}
+
+			_, err = helmTemplate(t, helm, tt.chart, defaults, writeValues(t, "gatewayImplementation: envoy-gateway"))
 			if err == nil || !strings.Contains(err.Error(), `gatewayImplementation "envoy-gateway" is not supported`) {
 				t.Errorf("with gatewayImplementation envoy-gateway, helm template error = %v, want the chart's failure", err)
 			}
@@ -219,11 +228,12 @@ func TestSessionAffinity(t *testing.T) {
 		map[string]any{"httpHeaderName": "X-Session-Id"})
 }
 
-// TestActivationIgnoresDeniedRequests: inference_deployment wakes from zero on the
-// requests the Gateway reports for its Service, but not on those the Gateway's
-// authorization service denied (response flag UAEX), or a client without the bearer
-// token could keep the deployment running.
-func TestActivationIgnoresDeniedRequests(t *testing.T) {
+// TestActivationQuery: inference_deployment wakes from zero only on the requests the
+// shared Gateway reports for its Service, not on what a meshed client or the
+// deployment's sidecar reports, and not on those the Gateway's authorization service
+// denied (response flag UAEX), or a client without the bearer token could keep the
+// deployment running.
+func TestActivationQuery(t *testing.T) {
 	helm := helmBinary(t)
 	objects := renderChart(t, helm, "inference_deployment",
 		filepath.Join("inference_deployment", "ci", "default-values.yaml"))
@@ -237,6 +247,8 @@ func TestActivationIgnoresDeniedRequests(t *testing.T) {
 		query := fmt.Sprint(get(m, "metadata", "query"))
 		for _, want := range []string{
 			`istio_requests_total{`,
+			`reporter="source"`,
+			`source_workload_namespace="gateway-system"`,
 			`destination_service_namespace="ccluster-ci"`,
 			`destination_service_name="ci-inference"`,
 			`response_flags!~".*UAEX.*"`,
@@ -248,11 +260,6 @@ func TestActivationIgnoresDeniedRequests(t *testing.T) {
 		return
 	}
 	t.Fatalf("ScaledObject triggers %v have no ci-inference-gateway-rps trigger", triggers)
-}
-
-func isBearerTokenSecret(obj map[string]any) bool {
-	labels, _ := get(obj, "metadata", "labels").(map[string]any)
-	return obj["kind"] == "Secret" && labels["ccluster.nvidia.com/bearer-token"] == "true"
 }
 
 // find returns the object of kind and name in objects, failing the test if there is none.
