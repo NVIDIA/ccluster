@@ -816,7 +816,7 @@ func TestZeroValuedUnmodelledFieldsAreIgnored(t *testing.T) {
 func TestModelledSourceFieldsStayOutOfUnmodelled(t *testing.T) {
 	set := componentSetWith("a")
 	set.Spec.Components[0].Values = &apiextensionsv1.JSON{Raw: []byte(`{"replicaCount":3}`)}
-	desired := (&CCLComponentSetReconciler{CatalogImageTag: "0.1.0"}).applicationSpec(set, set.Spec.Components[0])
+	desired := (&CCLComponentSetReconciler{CatalogImageTag: releaseImageTag}).applicationSpec(set, set.Spec.Components[0])
 
 	roundTripped := decodeSource(t, desired.Source, `{}`)
 	if roundTripped.Unmodelled != nil {

@@ -44,6 +44,9 @@ const (
 	// foreignValue marks a value another owner put in place.
 	foreignValue = "someone-elses"
 
+	// releaseImageTag is a release's --catalog-image-tag.
+	releaseImageTag = "0.1.0"
+
 	// lbIP and otherLBIP are LoadBalancer addresses, and ingressLoadBalancer and
 	// apiLoadBalancer the names of labelled LoadBalancers.
 	lbIP                = "192.0.2.10"
