@@ -10,6 +10,8 @@ import (
 	"testing"
 )
 
+const kindClusterIssuer = "ClusterIssuer"
+
 // TestCertificateClusterIssuer checks that the Certificates of the inference and dynamo
 // charts name the ClusterIssuer that catalogs/cluster_base/final_stack creates, and carry
 // the labels its Gateway solver selects. Each side spells these out: a mismatched name
@@ -20,7 +22,7 @@ func TestCertificateClusterIssuer(t *testing.T) {
 
 	var issuers []map[string]any
 	for _, obj := range renderChart(t, helm, filepath.Join("..", "cluster_base", "final_stack")) {
-		if obj["kind"] == "ClusterIssuer" {
+		if obj["kind"] == kindClusterIssuer {
 			issuers = append(issuers, obj)
 		}
 	}
@@ -57,7 +59,7 @@ func TestCertificateClusterIssuer(t *testing.T) {
 				certificates++
 				name := get(obj, "metadata", "name")
 				kind, issuerName := get(obj, "spec", "issuerRef", "kind"), get(obj, "spec", "issuerRef", "name")
-				if kind != "ClusterIssuer" || issuerName != issuer {
+				if kind != kindClusterIssuer || issuerName != issuer {
 					t.Errorf("Certificate %v names %v %v, want ClusterIssuer %v from final_stack",
 						name, kind, issuerName, issuer)
 				}

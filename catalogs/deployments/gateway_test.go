@@ -64,7 +64,7 @@ func TestGatewayRoute(t *testing.T) {
 				wantEqual(t, "Certificate spec", certificate["spec"], map[string]any{
 					"secretName": tt.name + "-tls",
 					"dnsNames":   []any{c.host},
-					"issuerRef":  map[string]any{"group": "cert-manager.io", "kind": "ClusterIssuer", "name": "acme-ca"},
+					"issuerRef":  map[string]any{"group": "cert-manager.io", "kind": kindClusterIssuer, "name": "acme-ca"},
 				})
 
 				listenerSet := find(t, objects, "ListenerSet", tt.name)
