@@ -54,8 +54,8 @@ const ClusterIssuer = "acme-ca"
 // registered its account with Let's Encrypt. Ready is stored status: it stays True after
 // the cert-manager controller stops, so it does not show that the controller runs now;
 // cert_manager's Verifier checks that. Nor does it mean HTTP-01 challenges will succeed,
-// which needs the deployment hosts to resolve publicly and port 80 of the shared
-// Gateway's LoadBalancer to be reachable from the internet.
+// which needs each host to resolve publicly and port 80 of the LoadBalancer it resolves
+// to, the shared Gateway's or ingress-nginx's, to be reachable from the internet.
 //
 // A Ready condition whose observedGeneration is behind the issuer's generation was set
 // for an earlier spec, such as before a catalog upgrade the controller has not yet

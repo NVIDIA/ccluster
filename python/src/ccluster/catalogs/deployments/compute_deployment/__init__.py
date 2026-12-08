@@ -137,10 +137,9 @@ class Values(BaseModel):
     """
     deployment_id: Annotated[str, Field(alias="deploymentId")]
     """
-    DeploymentID identifies the deployment across revisions. It labels every object
-    the chart creates as platform.centml.ai/deployment-id and is the pod selector,
-    so it must be stable for the deployment's lifetime and unique in the namespace.
-    Required.
+    DeploymentID identifies the deployment across revisions. It is the pod selector,
+    set on the pods as platform.centml.ai/deployment-id, so it must be stable for the
+    deployment's lifetime and unique in the namespace. Required.
     """
     image_url: Annotated[str, Field(alias="imageUrl")]
     """
