@@ -15,17 +15,18 @@ import (
 )
 
 func TestNormalizeHost(t *testing.T) {
+	const loopback = "[::1]"
 	for _, tt := range []struct{ in, want string }{
-		{"echo.example.com", "echo.example.com"},
-		{"ECHO.Example.COM", "echo.example.com"},
-		{"echo.example.com:443", "echo.example.com"},
-		{"echo.example.com:18443", "echo.example.com"},
-		{"echo.example.com:", "echo.example.com"},
-		{"echo.example.com.", "echo.example.com"},
-		{"echo.example.com..:443", "echo.example.com"},
-		{"echo.example.com.:443", "echo.example.com"},
-		{"[::1]", "[::1]"},
-		{"[::1]:8080", "[::1]"},
+		{testHost, testHost},
+		{"ECHO.Example.COM", testHost},
+		{"echo.example.com:443", testHost},
+		{"echo.example.com:18443", testHost},
+		{"echo.example.com:", testHost},
+		{"echo.example.com.", testHost},
+		{"echo.example.com..:443", testHost},
+		{"echo.example.com.:443", testHost},
+		{loopback, loopback},
+		{loopback + ":8080", loopback},
 		{"", ""},
 	} {
 		if got := normalizeHost(tt.in); got != tt.want {
@@ -42,13 +43,13 @@ func TestBearerToken(t *testing.T) {
 		wantOK  bool
 	}{
 		{"bearer token", []string{"Bearer abc.DEF-123"}, "abc.DEF-123", true},
-		{"scheme in any case", []string{"bearer abc"}, "abc", true},
-		{"scheme in upper case", []string{"BEARER abc"}, "abc", true},
+		{"scheme in any case", []string{"bearer " + testToken}, testToken, true},
+		{"scheme in upper case", []string{"BEARER " + testToken}, testToken, true},
 		{"no header", nil, "", false},
 		{"two headers", []string{"Bearer abc", "Bearer abc"}, "", false},
 		{"empty token", []string{"Bearer "}, "", false},
 		{"scheme only", []string{"Bearer"}, "", false},
-		{"bare token", []string{"abc"}, "", false},
+		{"bare token", []string{testToken}, "", false},
 		{"other scheme", []string{"Basic abc"}, "", false},
 		{"scheme without space", []string{"Bearerabc"}, "", false},
 		{"two spaces", []string{"Bearer  abc"}, "", false},
@@ -70,10 +71,11 @@ func TestBearerToken(t *testing.T) {
 }
 
 func TestCheckHandler(t *testing.T) {
+	const hostA = "echo-a.example.com"
 	ctx := t.Context()
 	tokens := newTokenIndex()
-	tokens.setListenerSet(ctx, acceptedListenerSet("tenant-a", "echo-a", "echo-a.example.com"))
-	tokens.setSecret(ctx, tokenSecret("tenant-a", "echo-a-bearer-token", "echo-a.example.com", "token-a"))
+	tokens.setListenerSet(ctx, acceptedListenerSet("tenant-a", "echo-a", hostA))
+	tokens.setSecret(ctx, tokenSecret("tenant-a", "echo-a-bearer-token", hostA, tokenA))
 	// A deployment whose token Secret is missing.
 	tokens.setListenerSet(ctx, acceptedListenerSet("tenant-a", "open", "open.example.com"))
 	// Two namespaces serve this host, so every request to it is denied.
@@ -93,16 +95,16 @@ func TestCheckHandler(t *testing.T) {
 		{"served host without a Secret", "open.example.com", "", http.StatusForbidden},
 		{"served host without a Secret, with any token", "open.example.com", "Bearer whatever", http.StatusForbidden},
 		{"unserved host", "unknown.example.com", "Bearer token-a", http.StatusForbidden},
-		{"protected host with its token", "echo-a.example.com", "Bearer token-a", http.StatusOK},
+		{"protected host with its token", hostA, "Bearer token-a", http.StatusOK},
 		{"protected host with port and case", "ECHO-A.example.com:443", "bearer token-a", http.StatusOK},
-		{"protected host without token", "echo-a.example.com", "", http.StatusUnauthorized},
+		{"protected host without token", hostA, "", http.StatusUnauthorized},
 		{"protected host with port, without token", "echo-a.example.com:8443", "", http.StatusUnauthorized},
 		{"protected host with trailing dot, without token", "echo-a.example.com.", "", http.StatusUnauthorized},
-		{"protected host with wrong token", "echo-a.example.com", "Bearer token-b", http.StatusUnauthorized},
-		{"protected host with token prefix", "echo-a.example.com", "Bearer token-", http.StatusUnauthorized},
-		{"protected host with token suffix", "echo-a.example.com", "Bearer token-ab", http.StatusUnauthorized},
-		{"protected host with token in other case", "echo-a.example.com", "Bearer TOKEN-A", http.StatusUnauthorized},
-		{"protected host with bare token", "echo-a.example.com", "token-a", http.StatusUnauthorized},
+		{"protected host with wrong token", hostA, "Bearer token-b", http.StatusUnauthorized},
+		{"protected host with token prefix", hostA, "Bearer token-", http.StatusUnauthorized},
+		{"protected host with token suffix", hostA, "Bearer token-ab", http.StatusUnauthorized},
+		{"protected host with token in other case", hostA, "Bearer TOKEN-A", http.StatusUnauthorized},
+		{"protected host with bare token", hostA, tokenA, http.StatusUnauthorized},
 		{"ambiguous host with its token", "both.example.com", "Bearer token-both", http.StatusForbidden},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,10 +126,10 @@ func TestCheckHandler(t *testing.T) {
 
 	t.Run("before the caches sync", func(t *testing.T) {
 		idx := newTokenIndex()
-		idx.setListenerSet(ctx, acceptedListenerSet("tenant-a", "echo-a", "echo-a.example.com"))
-		idx.setSecret(ctx, tokenSecret("tenant-a", "echo-a-bearer-token", "echo-a.example.com", "token-a"))
+		idx.setListenerSet(ctx, acceptedListenerSet("tenant-a", "echo-a", hostA))
+		idx.setSecret(ctx, tokenSecret("tenant-a", "echo-a-bearer-token", hostA, tokenA))
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Host = "echo-a.example.com"
+		r.Host = hostA
 		r.Header.Set("Authorization", "Bearer token-a")
 		w := httptest.NewRecorder()
 		checkHandler{tokens: idx}.ServeHTTP(w, r)
