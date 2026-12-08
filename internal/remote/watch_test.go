@@ -8,8 +8,13 @@ package remote
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,8 +116,14 @@ func localSecret(resourceVersion string) *corev1.Secret {
 // expectEnqueued waits for plane to be the next request on queue.
 func expectEnqueued(t *testing.T, queue testQueue, plane types.NamespacedName) {
 	t.Helper()
+	expectEnqueuedWithin(t, queue, plane, 10*time.Second)
+}
 
-	deadline := time.Now().Add(10 * time.Second)
+// expectEnqueuedWithin is expectEnqueued with its own deadline.
+func expectEnqueuedWithin(t *testing.T, queue testQueue, plane types.NamespacedName, timeout time.Duration) {
+	t.Helper()
+
+	deadline := time.Now().Add(timeout)
 	for queue.Len() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s was not enqueued", plane)
@@ -268,6 +279,138 @@ func TestRegistryDropsAWatchThatCannotStart(t *testing.T) {
 	registry.Ensure(unreachable, secret)
 	if !registry.Watched().Has(unreachable) {
 		t.Fatal("Ensure did not restart a dropped watch")
+	}
+}
+
+// flakyServer stands in for an infra-plane cluster's API server: it proxies to envtest
+// until it goes down, then answers every request 503, as a load balancer with no healthy
+// API server behind it does.
+type flakyServer struct {
+	*httptest.Server
+	down atomic.Bool
+	// lists counts the lists answered 503: the informer lists once on each retry.
+	lists atomic.Int32
+}
+
+func newFlakyServer(t *testing.T) *flakyServer {
+	t.Helper()
+
+	upstream, err := url.Parse(testConfig.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, err := rest.TransportFor(testConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite:   func(r *httputil.ProxyRequest) { r.SetURL(upstream) },
+		Transport: transport,
+		// Watch events are streamed, not buffered.
+		FlushInterval: -1,
+	}
+	s := &flakyServer{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.down.Load() {
+			if r.URL.Query().Get("watch") != "true" {
+				s.lists.Add(1)
+			}
+			http.Error(w, "no API server", http.StatusServiceUnavailable)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	// Going down first, so a watch reopened while the test stops is refused rather than
+	// holding Close until envtest ends it.
+	t.Cleanup(func() {
+		s.goDown()
+		s.Close()
+	})
+	return s
+}
+
+// goDown refuses every request from now on and ends the open watch.
+func (s *flakyServer) goDown() {
+	s.down.Store(true)
+	s.CloseClientConnections()
+}
+
+func TestRegistryEnqueuesOnceForALostConnection(t *testing.T) {
+	ctx := context.Background()
+	registry, queue := newRegistry(t)
+	plane := types.NamespacedName{Namespace: teamNamespace, Name: planeName}
+	t.Cleanup(func() { deleteClusterConfig(t) })
+
+	if err := testClient.Create(ctx, &cclusternvidiacomv1alpha1.CCLClusterConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: cclusternvidiacomv1alpha1.CCLClusterConfigName},
+		Spec:       cclusternvidiacomv1alpha1.CCLClusterConfigSpec{Domain: planeDomain},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := newFlakyServer(t)
+	registry.Ensure(plane, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: teamNamespace, Name: "flaky-credentials", UID: "uid-3", ResourceVersion: "1"},
+		Data:       map[string][]byte{argocdv1alpha1.ClusterSecretServerKey: []byte(server.URL)},
+	})
+	expectEnqueued(t, queue, plane)
+
+	server.goDown()
+	expectEnqueued(t, queue, plane)
+
+	// Waiting for more retries would grow the informer's backoff past the deadlines below.
+	lists := server.lists.Load()
+	waitFor(t, "the informer to retry", func() bool { return server.lists.Load() > lists })
+	time.Sleep(200 * time.Millisecond)
+	if n := queue.Len(); n != 0 {
+		t.Fatalf("a retry of the lost watch enqueued the plane again: %d requests", n)
+	}
+
+	// The relist after the cluster comes back delivers the object again, and the next
+	// lost connection enqueues the plane once more.
+	server.down.Store(false)
+	expectEnqueued(t, queue, plane)
+	server.goDown()
+	// The informer's backoff has doubled with each failure, to more than expectEnqueued
+	// waits.
+	expectEnqueuedWithin(t, queue, plane, 30*time.Second)
+}
+
+func TestRegistryStopsAWatchOnAClusterThatHangs(t *testing.T) {
+	registry, _ := newRegistry(t)
+	plane := types.NamespacedName{Namespace: teamNamespace, Name: "hanging"}
+
+	// Unlike a refused port, a server that accepts the connection and never answers fails
+	// nothing: only cancelling the request ends the list.
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(func() {
+		server.CloseClientConnections()
+		server.Close()
+	})
+	secret := func(resourceVersion string) *corev1.Secret {
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: teamNamespace, Name: "hanging-credentials", UID: "uid-4", ResourceVersion: resourceVersion},
+			Data:       map[string][]byte{argocdv1alpha1.ClusterSecretServerKey: []byte(server.URL)},
+		}
+	}
+
+	// Neither replacing the watch nor stopping it waits for the sync timeout.
+	registry.Ensure(plane, secret("1"))
+	waitFor(t, "the first list to reach the server", func() bool { return requests.Load() >= 1 })
+	start := time.Now()
+	registry.Ensure(plane, secret("2"))
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("a replacing Ensure took %s on a cluster that hangs", elapsed)
+	}
+
+	waitFor(t, "the second list to reach the server", func() bool { return requests.Load() >= 2 })
+	start = time.Now()
+	registry.Stop(plane)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("Stop took %s on a cluster that hangs", elapsed)
 	}
 }
 
