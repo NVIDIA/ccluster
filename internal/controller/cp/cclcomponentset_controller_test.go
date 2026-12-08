@@ -508,10 +508,10 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Expect(getApplication(firstComponent).ResourceVersion).To(Equal(version))
 
 			By("rewriting it when the tag changes")
-			reconciler.CatalogImageTag = "0.1.0"
+			reconciler.CatalogImageTag = releaseImageTag
 			reconcileAndGet()
 			Expect(getApplication(firstComponent).Spec.Source.Helm.Parameters).To(ConsistOf(
-				argocdv1alpha1.HelmParameter{Name: "global.ccluster.imageTag", Value: "0.1.0", ForceString: true}))
+				argocdv1alpha1.HelmParameter{Name: "global.ccluster.imageTag", Value: releaseImageTag, ForceString: true}))
 		})
 
 		It("should leave the sync policy to Argo CD", func() {
