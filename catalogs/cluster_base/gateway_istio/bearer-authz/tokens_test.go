@@ -16,7 +16,11 @@ import (
 	gatewayv1 "github.com/NVIDIA/ccluster/internal/api/gatewayapi/v1"
 )
 
-const testHost = "echo.example.com"
+const (
+	testHost  = "echo.example.com"
+	testToken = "abc"
+	tokenA    = "token-a"
+)
 
 func TestHostPolicies(t *testing.T) {
 	secretA := cache.NewObjectName("tenant-a", "echo-bearer-token")
@@ -41,9 +45,9 @@ func TestHostPolicies(t *testing.T) {
 		},
 		{
 			name:               "Secret in the serving namespace sets the token",
-			claimBySecret:      map[cache.ObjectName]tokenClaim{secretA: claim("token-a")},
+			claimBySecret:      map[cache.ObjectName]tokenClaim{secretA: claim(tokenA)},
 			hostsByListenerSet: map[cache.ObjectName][]string{listenerA: {testHost}},
-			wantToken:          "token-a",
+			wantToken:          tokenA,
 		},
 		{
 			name:               "Secret in another namespace does not set the token",
@@ -52,22 +56,22 @@ func TestHostPolicies(t *testing.T) {
 		},
 		{
 			name:               "Secret in another namespace cannot override the token",
-			claimBySecret:      map[cache.ObjectName]tokenClaim{secretA: claim("token-a"), secretB: claim("token-b")},
+			claimBySecret:      map[cache.ObjectName]tokenClaim{secretA: claim(tokenA), secretB: claim("token-b")},
 			hostsByListenerSet: map[cache.ObjectName][]string{listenerA: {testHost}},
-			wantToken:          "token-a",
+			wantToken:          tokenA,
 		},
 		{
 			name:          "Secret for a host no namespace serves denies",
-			claimBySecret: map[cache.ObjectName]tokenClaim{secretA: claim("token-a")},
+			claimBySecret: map[cache.ObjectName]tokenClaim{secretA: claim(tokenA)},
 		},
 		{
 			name:               "two serving namespaces, as while the host moves, deny",
-			claimBySecret:      map[cache.ObjectName]tokenClaim{secretA: claim("token-a")},
+			claimBySecret:      map[cache.ObjectName]tokenClaim{secretA: claim(tokenA)},
 			hostsByListenerSet: map[cache.ObjectName][]string{listenerA: {testHost}, listenerB: {testHost}},
 		},
 		{
 			name:               "two Secrets in the serving namespace deny",
-			claimBySecret:      map[cache.ObjectName]tokenClaim{secretA: claim("token-a"), secretA2: claim("token-a2")},
+			claimBySecret:      map[cache.ObjectName]tokenClaim{secretA: claim(tokenA), secretA2: claim("token-a2")},
 			hostsByListenerSet: map[cache.ObjectName][]string{listenerA: {testHost}},
 		},
 		{
@@ -184,11 +188,11 @@ func TestTokenClaimOf(t *testing.T) {
 		wantHost       string
 		wantValidToken bool
 	}{
-		{"valid", "Echo.Example.com", "abc", testHost, true},
-		{"missing host", "", "abc", "", true},
-		{"host with port is normalized", "echo.example.com:443", "abc", testHost, true},
-		{"wildcard host", "*.example.com", "abc", "", true},
-		{"host that is not a DNS name", "echo_a.example.com", "abc", "", true},
+		{"valid", "Echo.Example.com", testToken, testHost, true},
+		{"missing host", "", testToken, "", true},
+		{"host with port is normalized", "echo.example.com:443", testToken, testHost, true},
+		{"wildcard host", "*.example.com", testToken, "", true},
+		{"host that is not a DNS name", "echo_a.example.com", testToken, "", true},
 		{"empty token", testHost, "", testHost, false},
 		{"token with a newline", testHost, "abc\n", testHost, false},
 		{"token with a space", testHost, "abc def", testHost, false},
@@ -203,7 +207,7 @@ func TestTokenClaimOf(t *testing.T) {
 	}
 
 	t.Run("missing token key", func(t *testing.T) {
-		secret := tokenSecret("tenant-a", "echo-bearer-token", testHost, "abc")
+		secret := tokenSecret("tenant-a", "echo-bearer-token", testHost, testToken)
 		secret.Data = nil
 		if got := tokenClaimOf(secret); got.validToken {
 			t.Errorf("tokenClaimOf() validToken = true, want false")
@@ -217,12 +221,12 @@ func TestListenerOnAnotherPort(t *testing.T) {
 	ctx := t.Context()
 	tokens := newTokenIndex()
 	tokens.setListenerSet(ctx, acceptedListenerSet("tenant-a", "echo", testHost))
-	tokens.setSecret(ctx, tokenSecret("tenant-a", "echo-bearer-token", testHost, "token-a"))
+	tokens.setSecret(ctx, tokenSecret("tenant-a", "echo-bearer-token", testHost, tokenA))
 	other := acceptedListenerSet("tenant-b", "echo", testHost)
 	other.Spec.Listeners[0].Port = 8443
 	tokens.setListenerSet(ctx, other)
 	tokens.markSynced(ctx)
-	assertAccepts(t, tokens, map[string]bool{"token-a": true})
+	assertAccepts(t, tokens, map[string]bool{tokenA: true})
 }
 
 func assertAccepts(t *testing.T, tokens *tokenIndex, want map[string]bool) {
