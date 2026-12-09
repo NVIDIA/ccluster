@@ -277,8 +277,8 @@ func (r *CCLComponentSetReconciler) createOrPatchApplication(
 	return result, err
 }
 
-// pruneNext deletes one of the prunable Applications, and reports whether it deleted
-// one. prunable is what prunableApplications returns, terminating ones included.
+// pruneNext returns the name of the removed component's Application selected for deletion.
+// prunable includes Applications whose deletion is already in progress.
 // applyComponents calls it only once every component in the spec has finished;
 // teardownNext calls it before it deletes any of them.
 //
@@ -291,25 +291,25 @@ func (r *CCLComponentSetReconciler) pruneNext(
 	ctx context.Context,
 	componentSet *cclusternvidiacomv1alpha1.CCLComponentSet,
 	prunable map[string]*argocdv1alpha1.Application,
-) (bool, error) {
+) (string, error) {
 	log := logf.FromContext(ctx)
 
 	if len(prunable) == 0 {
-		return false, nil
+		return "", nil
 	}
 	if terminating := terminatingName(prunable); terminating != "" {
 		log.V(1).Info("Skipped deleting the next Application while one is terminating",
 			"application", terminating, "namespace", componentSet.Namespace)
-		return false, nil
+		return "", nil
 	}
 
 	name := pruneOrder(prunable)[0]
 	if err := r.Delete(ctx, prunable[name]); client.IgnoreNotFound(err) != nil {
-		return false, err
+		return name, err
 	}
 	log.Info("Deleted Argo CD Application for a removed component", "application", name,
 		"namespace", componentSet.Namespace, "wave", prunable[name].Labels[labelWave])
-	return true, nil
+	return name, nil
 }
 
 // prunableApplications returns componentSet's own Applications whose component is no longer
@@ -346,9 +346,8 @@ func labelledWave(application *argocdv1alpha1.Application) int {
 	return wave
 }
 
-// teardownNext removes one Application and reports how many of componentSet's
-// Applications are still present. Those of removed components go first, in the order
-// pruneNext uses; then the rest, highest position first.
+// teardownNext waits for or deletes one owned Application and reports its name.
+// Removed components go first in prune order, then the rest, highest position first.
 //
 // Components are deployed in order because a later one may depend on an earlier one, so
 // they have to come down the other way round: a component that owns CRDs must outlive
@@ -356,44 +355,27 @@ func labelledWave(application *argocdv1alpha1.Application) int {
 // is not enough on its own - Argo CD uninstalls them concurrently and the order is lost -
 // so this deletes exactly one per call and waits for it to be gone before starting the
 // next.
-//
-// A zero return means everything is gone and the finalizer can be dropped.
 func (r *CCLComponentSetReconciler) teardownNext(
 	ctx context.Context,
 	componentSet *cclusternvidiacomv1alpha1.CCLComponentSet,
-) (remaining int, err error) {
+	owned, prunable map[string]*argocdv1alpha1.Application,
+) (string, error) {
 	log := logf.FromContext(ctx)
-
-	all, err := listApplications(ctx, r.Client, componentSet)
-	if err != nil {
-		return 0, err
-	}
-
-	owned := ownedApplications(componentSet, all)
-	if len(owned) == 0 {
-		// Logged here rather than per pass, so a foreign Application does not
-		// produce a line on every requeue while teardown runs.
-		for _, name := range sortedNames(all) {
-			log.Info("Left Application owned by another CCLComponentSet in place",
-				"application", name, "namespace", componentSet.Namespace)
-		}
-		return 0, nil
-	}
 
 	// Something is already on its way out. Wait for it: starting the next now would
 	// collapse the ordering back into a concurrent teardown.
 	if terminating := terminatingName(owned); terminating != "" {
 		log.V(1).Info("Skipped deleting the next Application while one is terminating",
 			"application", terminating, "namespace", componentSet.Namespace)
-		return len(owned), nil
+		return terminating, nil
 	}
 
 	// A removal still waiting, or one from a spec edited during the delete, finishes first:
 	// a removed component depending on a remaining one is the more common case. DESIGN.md
 	// §5 gives the case this order gets wrong.
-	pruned, err := r.pruneNext(ctx, componentSet, prunableApplications(componentSet, owned))
-	if err != nil || pruned {
-		return len(owned), err
+	name, err := r.pruneNext(ctx, componentSet, prunable)
+	if err != nil || name != "" {
+		return name, err
 	}
 
 	// Highest position first.
@@ -404,13 +386,13 @@ func (r *CCLComponentSetReconciler) teardownNext(
 			continue
 		}
 		if err := r.Delete(ctx, application); client.IgnoreNotFound(err) != nil {
-			return len(owned), err
+			return name, err
 		}
 		log.Info("Deleted Argo CD Application", "application", name,
 			"namespace", componentSet.Namespace, "wave", i+1)
-		break
+		return name, nil
 	}
-	return len(owned), nil
+	return "", nil
 }
 
 // terminatingName returns the name of an Application in applications that is being

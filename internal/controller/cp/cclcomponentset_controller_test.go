@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -2130,28 +2131,43 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			componentSet := &cclusternvidiacomv1alpha1.CCLComponentSet{}
 			Expect(k8sClient.Get(ctx, componentSetKey, componentSet)).To(Succeed())
 			Expect(controllerutil.ContainsFinalizer(componentSet, componentSetFinalizerName)).To(BeTrue())
+			Expect(componentSet.Status.ComponentSyncStatuses).NotTo(BeEmpty())
 			Expect(k8sClient.Delete(ctx, componentSet)).To(Succeed())
 
-			By("removing the last component first")
-			reconcileOnly()
+			expectTeardownStatus := func(set *cclusternvidiacomv1alpha1.CCLComponentSet, component string, count int) {
+				GinkgoHelper()
+
+				progressing := conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
+				Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
+				Expect(progressing.Reason).To(Equal("Terminating"))
+				Expect(progressing.ObservedGeneration).To(Equal(set.Generation))
+				Expect(progressing.Message).To(ContainSubstring(appKey(component).Name))
+				Expect(progressing.Message).To(HaveSuffix(fmt.Sprintf("(%d remaining)", count)))
+				Expect(set.Status.ObservedGeneration).To(Equal(set.Generation))
+				Expect(set.Status.ComponentSyncStatuses).To(HaveLen(count))
+			}
+
+			By("removing the last component first and reporting it as the blocker")
+			componentSet = reconcileAndGet()
 			Expect(getApplication(secondComponent).DeletionTimestamp).NotTo(BeNil())
 			Expect(getApplication(firstComponent).DeletionTimestamp).To(BeNil())
+			expectTeardownStatus(componentSet, secondComponent, 2)
 
 			By("waiting for it rather than starting the next")
 			// The point of the exercise: an earlier component must outlive a later
 			// one that may still be using it, so issuing both deletes at once - which
 			// Argo CD would then run concurrently - is not good enough.
-			reconcileOnly()
-			reconcileOnly()
+			resourceVersion := componentSet.ResourceVersion
+			componentSet = reconcileAndGet()
+			Expect(componentSet.ResourceVersion).To(Equal(resourceVersion), "unchanged teardown status must not be written again")
 			Expect(getApplication(firstComponent).DeletionTimestamp).To(BeNil())
-			Expect(k8sClient.Get(ctx, componentSetKey, componentSet)).To(Succeed(),
-				"the CCLComponentSet must outlive its components")
+			expectTeardownStatus(componentSet, secondComponent, 2)
 
-			By("moving on once Argo CD has finished with it")
+			By("reporting the first component once Argo CD has finished with the second")
 			finishTeardown(secondComponent)
-			reconcileOnly()
+			componentSet = reconcileAndGet()
 			Expect(getApplication(firstComponent).DeletionTimestamp).NotTo(BeNil())
-			Expect(k8sClient.Get(ctx, componentSetKey, componentSet)).To(Succeed())
+			expectTeardownStatus(componentSet, firstComponent, 1)
 
 			By("dropping the finalizer only when everything is gone")
 			finishTeardown(firstComponent)
@@ -2184,15 +2200,27 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Expect(k8sClient.Delete(ctx, componentSet)).To(Succeed())
 
 			By("removing the removed ones first, highest wave first")
-			reconcileOnly()
+			componentSet = reconcileAndGet()
 			Expect(terminating(third)).To(BeTrue())
 			Expect(terminating(secondComponent)).To(BeFalse())
 			Expect(terminating(firstComponent)).To(BeFalse())
+			progressing := conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
+			Expect(progressing.Message).To(ContainSubstring(appKey(third).Name))
+			Expect(progressing.Message).To(HaveSuffix("(3 remaining)"))
+
+			By("keeping the removed component visible in status until its Application is gone")
+			componentSet = reconcileAndGet()
+			Expect(componentSet.Status.ComponentSyncStatuses).To(HaveLen(3))
+			Expect(componentSet.Status.ComponentSyncStatuses[1].Name).To(Equal(third))
+			Expect(componentSet.Status.ComponentSyncStatuses[1].Removal).
+				To(Equal(cclusternvidiacomv1alpha1.ComponentRemovalDeleting))
 
 			finishTeardown(third)
-			reconcileOnly()
+			componentSet = reconcileAndGet()
 			Expect(terminating(secondComponent)).To(BeTrue())
 			Expect(terminating(firstComponent)).To(BeFalse())
+			Expect(componentSet.Status.ComponentSyncStatuses).To(HaveLen(2))
+			Expect(componentSet.Status.ComponentSyncStatuses[1].Name).To(Equal(secondComponent))
 
 			By("then the component still in the spec")
 			finishTeardown(secondComponent)
@@ -2210,7 +2238,16 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Expect(k8sClient.Get(ctx, componentSetKey, componentSet)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, componentSet)).To(Succeed())
 
-			result, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
+			By("retrying the status read after a concurrent write")
+			racing := &movedBeforeStatusWrite{Client: k8sClient}
+			racer := &CCLComponentSetReconciler{Client: racing, Scheme: k8sClient.Scheme()}
+			result, err := racer.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
+			Expect(racing.moved).To(BeTrue(), "the race was not staged")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(statusConflictRetryInterval))
+
+			By("keeping the regular teardown backstop once the status is saved")
+			result, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
 			Expect(err).NotTo(HaveOccurred())
 			// A backstop for a missed Application watch event, so a teardown that
 			// stalls does not do so silently.
@@ -2220,6 +2257,59 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			result, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(BeZero())
+		})
+
+		DescribeTable("should report the Application blocking teardown when its delete is rejected",
+			func(removeFromSpec bool) {
+				createInfraPlane(planeA, true)
+				createInfraPlane(planeB, true)
+				createComponentSet(components())
+				settle()
+				release(firstComponent, secondComponent)
+				if removeFromSpec {
+					setComponents(components()[:1])
+				}
+
+				componentSet := &cclusternvidiacomv1alpha1.CCLComponentSet{}
+				Expect(k8sClient.Get(ctx, componentSetKey, componentSet)).To(Succeed())
+				Expect(k8sClient.Delete(ctx, componentSet)).To(Succeed())
+
+				deleteErr := errors.New("admission webhook rejected Application deletion")
+				rejecting := *reconciler
+				rejecting.Client = &rejectApplicationDelete{Client: k8sClient, err: deleteErr}
+				_, err := rejecting.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
+				Expect(err).To(MatchError(deleteErr))
+
+				Expect(k8sClient.Get(ctx, componentSetKey, componentSet)).To(Succeed())
+				progressing := conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
+				Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
+				Expect(progressing.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonTerminating))
+				Expect(progressing.ObservedGeneration).To(Equal(componentSet.Generation))
+				Expect(progressing.Message).To(ContainSubstring(appKey(secondComponent).Name))
+				Expect(progressing.Message).To(ContainSubstring("2 remaining"))
+				Expect(progressing.Message).To(ContainSubstring(deleteErr.Error()))
+				Expect(terminating(secondComponent)).To(BeFalse())
+				Expect(terminating(firstComponent)).To(BeFalse())
+			},
+			Entry("for a component still in the spec", false),
+			Entry("for a component removed from the spec", true),
+		)
+
+		It("should finish teardown even when the final status patch is rejected", func() {
+			createComponentSet(components()[:1])
+			componentSet := settle()
+			Expect(applicationExists(firstComponent)).To(BeFalse())
+			Expect(k8sClient.Delete(ctx, componentSet)).To(Succeed())
+
+			writer := &countingStatusWrites{Client: k8sClient, patchErr: errors.New("status patch rejected")}
+			rejecting := *reconciler
+			rejecting.Client = writer
+			_, err := rejecting.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
+			Expect(writer.writes).To(Equal(1))
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, componentSetKey, componentSet))
+			}).Should(BeTrue())
 		})
 
 		It("should refuse to touch an Application owned by another CCLComponentSet", func() {
@@ -2435,10 +2525,23 @@ func (w *movedStatusWriter) Patch(
 	return w.SubResourceWriter.Patch(ctx, obj, patch, opts...)
 }
 
+type rejectApplicationDelete struct {
+	client.Client
+	err error
+}
+
+func (c *rejectApplicationDelete) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	if _, ok := obj.(*argocdv1alpha1.Application); ok {
+		return c.err
+	}
+	return c.Client.Delete(ctx, obj, opts...)
+}
+
 // countingStatusWrites counts the status writes made through it.
 type countingStatusWrites struct {
 	client.Client
-	writes int
+	writes   int
+	patchErr error
 }
 
 func (c *countingStatusWrites) Status() client.SubResourceWriter {
@@ -2457,6 +2560,9 @@ func (w *countedStatusWriter) Patch(
 	opts ...client.SubResourcePatchOption,
 ) error {
 	w.counting.writes++
+	if w.counting.patchErr != nil {
+		return w.counting.patchErr
+	}
 	return w.SubResourceWriter.Patch(ctx, obj, patch, opts...)
 }
 
