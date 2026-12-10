@@ -9,6 +9,7 @@
 
 BEFORE OPENING THIS PR (rules: "Pull requests" in CONTRIBUTING.md):
   • Every PR is for an issue: open one first if none exists
+  • Group typo, wording, formatting or rename fixes into one PR
   • Read every changed line yourself and run the change end to end. Do not open
     a PR that an agent wrote and submitted without your review.
   • Sign off every commit (DCO):  git commit -s   (enforced by "Check Signed-off-by")

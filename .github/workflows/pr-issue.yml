@@ -40,18 +40,29 @@ jobs:
           fi
 
           # GitHub strips HTML comments from the squash commit, and the template's
-          # comment holds example references, so only visible text counts.
-          visible="$(printf '%s' "${PR_BODY}" | perl -0777 -pe 's/<!--.*?-->//gs')"
+          # comment holds example references, so only visible text counts. An unclosed
+          # comment hides the rest of the description, so it is cut to the end.
+          visible="$(printf '%s' "${PR_BODY}" | perl -0777 -pe 's/<!--.*?(?:-->|\z)//gs')"
           refs='(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? +'
           targets="(#|${REPO}#|https://github\.com/${REPO}/issues/)[0-9]+"
           numbers="$(printf '%s\n' "${visible}" \
             | grep -oiE "(^|[^[:alnum:]_])${refs}${targets}" \
             | grep -oE '[0-9]+$' | sort -un || true)"
 
+          err="$(mktemp)"
+          kind_of='if .pull_request then "pull request" else "issue" end'
           for n in ${numbers}; do
-            # On a 404 gh prints the error JSON to stdout, so overwrite it.
-            kind="$(gh api "repos/${REPO}/issues/${n}" \
-              --jq 'if .pull_request then "pull request" else "issue" end')" || kind="missing"
+            # A number that does not exist is the author's to fix; any other API error
+            # (rate limit, outage) is not, so it fails with its own message.
+            if ! kind="$(gh api "repos/${REPO}/issues/${n}" --jq "${kind_of}" 2>"${err}")"; then
+              if grep -qE 'HTTP (404|410)' "${err}"; then
+                kind="missing"
+              else
+                cat "${err}" >&2
+                echo "::error::Could not look up #${n} on GitHub. Re-run this check."
+                exit 1
+              fi
+            fi
             echo "#${n}: ${kind}"
             if [ "${kind}" = "issue" ]; then
               echo "The description links issue #${n}. ✅"

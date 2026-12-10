@@ -4,8 +4,8 @@
 # Block merging while a PR carries the needs-hardware-validation label. A maintainer adds
 # the label to a change whose effect only real hardware or a real cluster can show (CI has
 # no GPU and no cloud provider), and removes it after seeing evidence from one. An author
-# without write access can mark a draft ready but cannot remove a label. See "Pull
-# requests" in CONTRIBUTING.md.
+# without triage or write access can mark a draft ready but cannot remove a label. See
+# "Pull requests" in CONTRIBUTING.md.
 # Self-contained (no third-party actions).
 name: Hardware Validation
 

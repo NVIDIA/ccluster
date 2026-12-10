@@ -34,8 +34,8 @@ every author, maintainers included.
   not a closing keyword such as `Closes #123` or `Fixes #123`, which closes the issue
   on merge.
 - A maintainer may add the `needs-hardware-validation` label to such a pull request. A
-  required check fails while the label is on, and a maintainer removes it after seeing
-  the evidence.
+  CI check fails while the label is on, and a maintainer removes it after seeing the
+  evidence.
 
 ### Disclose AI assistance
 
@@ -49,9 +49,9 @@ every author, maintainers included.
 
 - Every pull request is for an issue. Link it in the description with `Closes #123`
   when the pull request resolves it, or `Refs #123` otherwise. If no issue exists, open
-  one first, so the problem is agreed on before the code is reviewed. A required check
-  fails until the description links an existing issue. Dependabot and release pull
-  requests need none.
+  one first, so the problem is agreed on before the code is reviewed. A CI check fails
+  until the description links an existing issue. Dependabot and release pull requests
+  need none.
 - Do not open pull requests that each fix one typo, reword one comment, reformat code
   or rename something. Group such changes into one pull request, or report them in an
   issue.

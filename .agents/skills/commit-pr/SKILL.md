@@ -1,6 +1,6 @@
 ---
 name: commit-pr
-description: Commit work in ccluster and open a pull request. Use whenever the user asks to commit, write a commit message, push, or open/raise a PR. Covers branch naming, rebasing onto main, DCO sign-off, the plain-text commit body format, the Conventional Commit PR title, pre-commit checks and the changelog fragment.
+description: Commit work in ccluster and open a pull request. Use whenever the user asks to commit, write a commit message, push, or open/raise a PR. Covers branch naming, rebasing onto main, DCO sign-off, the plain-text commit body format with its issue and AI assistance lines, the Conventional Commit PR title, pre-commit checks, the changelog fragment and the test comment.
 ---
 
 # Commit and open a pull request
@@ -88,10 +88,12 @@ git commit -s -F - <<'MSG'
 MSG
 ```
 
-If your agent tooling adds a co-author trailer of its own, it goes after the body,
-separated by a blank line, and is left out of the PR description. Any "generated
-with" or similar tool footer is left out of both; the body's AI assistance line (item
-4 below) is the disclosure instead.
+A commit an AI tool helped write carries a Co-authored-by trailer naming the tool and
+model, as [CONTRIBUTING.md](../../../CONTRIBUTING.md#disclose-ai-assistance) requires:
+keep the one your agent tooling adds, or add it yourself. Trailers go after the body,
+separated by a blank line, and are left out of the PR description. Any "generated with"
+or similar tool footer is left out of both; the body's AI assistance line (item 4 below)
+is the disclosure instead.
 
 ### Subject line
 
@@ -115,7 +117,8 @@ Plain text, not Markdown. It is the squash-merge commit message.
    complete sentences that name the concrete thing that changed and say what it does now.
    Order by importance, not by file.
 3. A blank line, then the issue line: Closes #N when the PR resolves the issue, otherwise
-   Refs #N. Every PR links an issue, as
+   Refs #N. An issue whose acceptance criteria need hardware evidence the PR lacks is not
+   resolved. Every PR links an issue, as
    [CONTRIBUTING.md](../../../CONTRIBUTING.md#make-each-pull-request-worth-a-review)
    requires; when you do not know which one, ask the user which to link or whether to
    open one.
@@ -177,12 +180,11 @@ BODY
 ```
 
 Do not add labels or reviewers unless asked. Open the PR as a draft (`--draft`) when asked,
-or when the change shows its effect only on real hardware or a real cluster and you have
-no evidence from one; such a PR links its issues with Refs #N, not Closes #N.
+or when it lacks the evidence from real hardware or a real cluster that
+[CONTRIBUTING.md](../../../CONTRIBUTING.md#show-what-you-tested) asks for.
 
-Then post the test comment that
-[CONTRIBUTING.md](../../../CONTRIBUTING.md#show-what-you-tested) requires: each command
-you ran and its result, with only the output that shows it, and what you did not run and
+Then post the test comment that the same section requires: each command you ran and its
+result, with only the output that shows it, and what you did not run and
 why (for example, test-e2e left to CI, or no GPU node). Markdown is fine here: the comment
 does not enter git history.
 
@@ -203,10 +205,10 @@ gh pr checks <number>
 ```
 
 `lint`, `test`, `test-e2e`, `test-python` and `test-ui` carry `paths:` filters and legitimately show
-as skipped for PRs that do not touch their inputs. `test-chart`, `dco`, `pr-title`,
-`pr-issue` and `hardware-validation` always run. Fix a red check on the same branch with
-another signed-off commit; do not force-push over review history unless the user asks
-for a rebase.
+as skipped for PRs that do not touch their inputs. `test-chart`, `headers`, `dco`,
+`pr-title`, `pr-issue` and `hardware-validation` always run. Fix a red check on the same
+branch with another signed-off commit; do not force-push over review history unless the
+user asks for a rebase.
 
 ## 7. Adding commits to an open PR
 
@@ -237,7 +239,7 @@ error about deprecated classic Projects and leaves the body unchanged; the REST 
 above does not.)
 
 6. If the new commits change behaviour, run the affected checks again and post a new test
-   comment for the new head, as in step 5.
+   comment for the new head, as in section 5.
 
 Review fixes count too: a review round that only tightened wording may leave the body
 unchanged, but check it rather than assume. Keep the length discipline from step 4; the

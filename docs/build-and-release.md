@@ -193,7 +193,7 @@ with each job's inputs when changing build or generation dependencies.
   which a maintainer adds when a change needs evidence from real hardware or a real
   cluster (see "Pull requests" in [CONTRIBUTING.md](../CONTRIBUTING.md)). It re-runs on
   `labeled` and `unlabeled`, has no path filter, and is meant to be required in branch
-  protection.
+  protection. A repository admin creates the label once; no workflow creates it.
 - `pr-issue` fails unless the PR description's visible text links an existing issue of
   this repository with a closing keyword or `Refs`; a number that is a PR does not count.
   Dependabot PRs and PRs labelled `release` pass. It re-runs on `edited`, `labeled` and
