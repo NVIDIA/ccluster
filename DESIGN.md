@@ -1001,6 +1001,13 @@ would uninstall them concurrently and the order would be lost. So `teardownNext`
 gone (requeuing every 15s) before starting the next. Only when none remain is the
 `ccluster.nvidia.com/argocd-applications` finalizer dropped.
 
+Teardown reports `Progressing=True/Terminating` at the current generation. The message names
+the Application it is waiting for and counts the owned Applications still seen on that
+pass. The same read refreshes `componentSyncStatuses`, including removed components whose
+Applications are still present. A failed Application delete is reported in the condition
+before the controller retries. Once no owned Applications remain, the controller removes
+its finalizer even if recording that last observation fails.
+
 Applications of removed components that were still waiting go first, in the order removal
 uses; the components in the spec follow. Teardown finishes the removal before it starts on
 the rest. A removed component has no position to compare with the rest, so neither order is
