@@ -1852,6 +1852,8 @@ type: kubernetes.io/service-account-token
 			// Verify that Argo CD removes deleted source fields from comparedTo.
 			// Its status merge patch must explicitly clear removed keys; otherwise the
 			// comparison would continue to describe a source the operator no longer wants.
+			// The removed key is helm.values: the helm block stays, because the operator
+			// also writes the release name and the image tag parameter there (DESIGN.md §4).
 			It("should drop a source key from comparedTo when it leaves the spec", func() {
 				const componentSetName = "e2e-source-key-removed"
 				const planeName = "e2e-source-key-removed-plane"
@@ -1864,8 +1866,9 @@ type: kubernetes.io/service-account-token
 				applyCCLInfraPlane(planeName, credentialsName)
 				waitInfraPlaneAvailable(planeName)
 
-				// The helm block as stored and as Argo CD recorded comparing it. Without
-				// values it holds only the release name, which is the state under test.
+				// The helm block as stored and as Argo CD recorded comparing it, as raw
+				// JSON. Without values it still holds the release name and the image tag
+				// parameter.
 				helmBlocks := func(g Gomega) (spec, compared string) {
 					out, err := utils.Run(exec.Command("kubectl", "get", "application",
 						applicationName, "-n", crNamespace, "-o", "json"))
@@ -1911,19 +1914,22 @@ type: kubernetes.io/service-account-token
 				GinkgoWriter.Printf("spec.source.helm:        %s\ncomparedTo.source.helm:  %s\n",
 					specHelm, comparedHelm)
 
+				// The values key as kubectl prints it. The release name and the image tag
+				// parameter never contain it.
+				const valuesKey = `"values":`
+
 				By("removing the values, which takes them out of the helm block")
 				applyKedaCCLComponentSetWithoutValues(componentSetName, planeName)
-				withoutValues := `{"releaseName":"keda"}`
 				Eventually(func(g Gomega) {
 					spec, _ := helmBlocks(g)
-					g.Expect(spec).To(MatchJSON(withoutValues), "the operator did not drop the values")
+					g.Expect(spec).NotTo(ContainSubstring(valuesKey), "the operator did not drop the values")
 				}, 2*time.Minute).Should(Succeed())
 
 				By("waiting for Argo CD to drop them from comparedTo and the rollout to finish")
 				Eventually(func(g Gomega) {
 					spec, compared := helmBlocks(g)
-					g.Expect(spec).To(MatchJSON(withoutValues))
-					g.Expect(compared).To(MatchJSON(withoutValues),
+					g.Expect(spec).NotTo(ContainSubstring(valuesKey))
+					g.Expect(compared).NotTo(ContainSubstring(valuesKey),
 						"values stayed in comparedTo, so no comparison can match the spec again: %s",
 						compared)
 					g.Expect(componentSetCondition(componentSetName, conditionProgressing, "reason")).

@@ -50,8 +50,9 @@ type Values struct {
 
 	// SSHInjectorImage carries the compute-ssh launcher (compute-ssh/ in this chart)
 	// that an init container copies into the pod. The image must provide /compute-ssh.
-	// Unset, the chart uses ghcr.io/nvidia/ccluster-compute-ssh at this repository's
-	// VERSION.
+	// Unset, the chart uses ghcr.io/nvidia/ccluster-compute-ssh at the image tag the
+	// control-plane operator passes to every chart, the launcher built with the catalog
+	// revision the operator deploys.
 	SSHInjectorImage *string `json:"sshInjectorImage,omitempty"`
 
 	// SSHPublicKey is an authorized_keys entry, mounted from a ConfigMap. It is the

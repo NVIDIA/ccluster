@@ -123,16 +123,9 @@ The root `VERSION` file is the only committed version. Write the bare version to
 
 ```bash
 echo X.Y.Z > VERSION            # or X.Y.Z-rc.N
-sed -i.bak 's|^sshInjectorImage: ghcr.io/nvidia/ccluster-compute-ssh:.*|sshInjectorImage: ghcr.io/nvidia/ccluster-compute-ssh:X.Y.Z|' \
-  catalogs/deployments/compute_deployment/values.yaml && rm catalogs/deployments/compute_deployment/values.yaml.bak
 make check-version VERSION=X.Y.Z
-go test ./catalogs/deployments/compute_deployment/
-git status --short              # only CHANGELOG.md, VERSION, that values.yaml and deleted changelog.d/ fragments
+git status --short              # only CHANGELOG.md, VERSION and deleted changelog.d/ fragments
 ```
-
-The `compute_deployment` default launcher image is the one catalog value that names a
-release: catalogs are read from git, so the release workflow cannot stamp it. Its test
-fails when the tag and `VERSION` differ.
 
 Nothing else is bumped. `charts/*/chart/Chart.yaml` stays at `0.0.0-dev` and
 `python/pyproject.toml` at `0.0.0.dev0`; the release workflow stamps every artifact from
