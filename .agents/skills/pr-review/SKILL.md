@@ -66,6 +66,15 @@ findings: they will be overwritten.
 need is only proven by `make test-e2e`. Table tests are for states envtest cannot reach,
 not for coverage. Check that assertions test the contract, not the implementation.
 
+**Evidence CI cannot give.** CI runs on kind clusters with no GPU and no cloud provider.
+When the change shows its effect only on real hardware or a real cluster, such as the
+`gpu_operator`, `network_operator` or `longhorn` charts in `catalogs/cluster_base/`, or
+cloud load balancer settings, look for the author's evidence from one in a PR comment
+that covers the change as it now is ("Show what you tested" in `CONTRIBUTING.md`). A PR
+without it is a hard finding. Such a PR links the issues that need the hardware with
+`Refs`; a closing keyword such as `Closes` there is a finding too, since merging would
+close an issue nobody verified.
+
 **Code shape.** A reader follows the call chain without detours. Check each new type,
 interface, name, guard and comment against the shape the repository already uses:
 

@@ -189,3 +189,11 @@ with each job's inputs when changing build or generation dependencies.
   [Go version](#go-version).
 - `dco` and `pr-title` enforce sign-off and the Conventional Commit PR title. The repository
   squash-merges the PR title and body into commit history; follow the commit skill's format.
+- `pr-issue` fails unless the PR description's visible text links an existing issue of
+  this repository with a closing keyword or `Refs`; a number that is a PR does not count.
+  Dependabot PRs and PRs labelled `release` pass. It re-runs on `edited`, `labeled` and
+  `unlabeled`, since the release skill's label can arrive after `opened`, has no path
+  filter, and is meant to be required in branch protection. It reads the PR's labels and
+  description from the API when it runs, not from the triggering event: a re-run, or a
+  fork PR's run that a maintainer approves later, would otherwise check the PR as it was
+  when it was triggered.

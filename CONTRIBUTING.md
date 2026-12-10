@@ -3,6 +3,60 @@
 Thanks for your interest in contributing! This project is licensed under the
 [Apache License 2.0](LICENSE), and we welcome contributions via pull requests.
 
+## Pull requests
+
+You may use AI tools to write a contribution. A person still owns every pull request:
+that person reviews it, tests it and answers for it in review. These rules apply to
+every author, maintainers included.
+
+### Review and run the change yourself
+
+- Read every changed line before you open the pull request, and be ready to explain
+  each one in review.
+- Run the change the way a user would reach it, not only its unit tests: deploy the
+  operator or chart and exercise the path it changes, or run the commands a
+  documentation change describes. [Testing](docs/testing.md) lists the test layers.
+- Do not let an agent open pull requests or answer review comments without your
+  review. We do not accept a pull request that no person has checked.
+
+### Show what you tested
+
+- After you open the pull request, add a comment about what CI does not show. List
+  what you ran beyond CI, such as a deployment to a cluster or the commands a
+  documentation change describes, with the commands and their results or the relevant
+  output. Say what you could not run and why. When CI covers the whole change, one line
+  that says so is enough. Keep this out of the description, which becomes the commit
+  message on `main`.
+- CI runs on kind clusters with no GPU and no cloud provider. If the change shows its
+  effect only on real hardware or a real cluster, such as GPU Operator or MIG settings,
+  network or storage drivers, or cloud load balancers, the comment includes evidence
+  from one: the cluster and hardware, the commands, and the output that shows the change
+  working.
+- Without that evidence, open the pull request as a draft and say what you could not
+  verify. Link an issue whose acceptance criteria need that hardware with `Refs #123`,
+  not a closing keyword such as `Closes #123` or `Fixes #123`, which closes the issue
+  on merge.
+- Maintainers do not approve such a pull request until they have seen that evidence.
+
+### Disclose AI assistance
+
+- If an AI tool generated code, tests, documentation or the pull request text, end the
+  description with one plain-text line that names the tool and what it did, for example
+  `AI assistance: <tool and model> drafted the Verifier and its tests.`
+- Add a `Co-authored-by: <tool and model> <address>` trailer to each commit the tool
+  helped write. GitHub keeps these trailers in the squash-merge commit.
+
+### Make each pull request worth a review
+
+- Every pull request is for an issue. Link it in the description with `Closes #123`
+  when the pull request resolves it, or `Refs #123` otherwise. If no issue exists, open
+  one first, so the problem is agreed on before the code is reviewed. A CI check fails
+  until the description links an existing issue. Dependabot and release pull requests
+  need none.
+- Do not open pull requests that each fix one typo, reword one comment, reformat code
+  or rename something. Group such changes into one pull request, or report them in an
+  issue.
+
 ## Signing Your Work
 
 We require that all contributors "sign off" on their commits. This certifies
