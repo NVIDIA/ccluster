@@ -21,9 +21,12 @@ every author, maintainers included.
 
 ### Show what you tested
 
-- After you open the pull request, add a comment that says what you ran and what it
-  showed: the commands, and their results or the relevant output. Keep this out of the
-  description, which becomes the commit message on `main`.
+- After you open the pull request, add a comment about what CI does not show. List
+  what you ran beyond CI, such as a deployment to a cluster or the commands a
+  documentation change describes, with the commands and their results or the relevant
+  output. Say what you could not run and why. When CI covers the whole change, one line
+  that says so is enough. Keep this out of the description, which becomes the commit
+  message on `main`.
 - CI runs on kind clusters with no GPU and no cloud provider. If the change shows its
   effect only on real hardware or a real cluster, such as GPU Operator or MIG settings,
   network or storage drivers, or cloud load balancers, the comment includes evidence

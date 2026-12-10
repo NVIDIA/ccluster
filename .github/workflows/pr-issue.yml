@@ -27,22 +27,29 @@ jobs:
       - name: Check the description links an issue
         env:
           # Passed via env (never inlined into the script) to avoid injection.
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          IS_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release') }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "${PR_AUTHOR}" = "dependabot[bot]" ] || [ "${IS_RELEASE}" = "true" ]; then
+          # Read the description and labels now, not from the event: a re-run, or a fork
+          # PR's run approved later, keeps the PR as it was when the run was triggered.
+          if ! pr="$(gh api "repos/${REPO}/issues/${PR_NUMBER}")"; then
+            echo "::error::Could not read this PR on GitHub. Re-run this check."
+            exit 1
+          fi
+          is_release="$(printf '%s' "${pr}" | jq 'any(.labels[].name; . == "release")')"
+          if [ "${PR_AUTHOR}" = "dependabot[bot]" ] || [ "${is_release}" = "true" ]; then
             echo "Dependabot and release PRs need no linked issue."
             exit 0
           fi
+          body="$(printf '%s' "${pr}" | jq -r '.body // ""')"
 
           # GitHub strips HTML comments from the squash commit, and the template's
           # comment holds example references, so only visible text counts. An unclosed
           # comment hides the rest of the description, so it is cut to the end.
-          visible="$(printf '%s' "${PR_BODY}" | perl -0777 -pe 's/<!--.*?(?:-->|\z)//gs')"
+          visible="$(printf '%s' "${body}" | perl -0777 -pe 's/<!--.*?(?:-->|\z)//gs')"
           refs='(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? +'
           targets="(#|${REPO}#|https://github\.com/${REPO}/issues/)[0-9]+"
           numbers="$(printf '%s\n' "${visible}" \

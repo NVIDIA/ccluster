@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 jobs:
   hardware-validation:
@@ -26,10 +27,19 @@ jobs:
     steps:
       - name: Fail while the PR needs hardware validation
         env:
-          NEEDS_HARDWARE: ${{ contains(github.event.pull_request.labels.*.name, 'needs-hardware-validation') }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "${NEEDS_HARDWARE}" = "true" ]; then
+          # Read the labels now, not from the event: a re-run, or a fork PR's run approved
+          # later, keeps the labels the PR had when the run was triggered.
+          has_label='any(.labels[].name; . == "needs-hardware-validation")'
+          if ! needs_hardware="$(gh api "repos/${REPO}/issues/${PR_NUMBER}" --jq "${has_label}")"; then
+            echo "::error::Could not read this PR's labels on GitHub. Re-run this check."
+            exit 1
+          fi
+          if [ "${needs_hardware}" = "true" ]; then
             echo "::error::This PR has the needs-hardware-validation label. Post evidence from real hardware or a real cluster in a comment; a maintainer removes the label after checking it. See CONTRIBUTING.md."
             exit 1
           fi

@@ -49,7 +49,7 @@ a group only if none of its inputs changed.
 | `config/`, `api/`, RBAC markers | `make helm-generate && git status --short charts/` (must be clean) and `make helm-lint` |
 | `api/`, `config/crd/`, `catalogs/**/*.go`, `hack/pyschema/`, `python/` | `make python-generate && git status --short python/` (must be clean) and `make python-test` |
 | `ui/`, `internal/server/ui/` | `make ui-build ui-test`, and commit the rebuilt `internal/server/ui/dist/` (needs Node, see [Development](../../../docs/development.md#dashboard-ui)) |
-| `test/e2e/` | `make test-e2e` when feasible; say so in the test comment (step 5) if not run |
+| `test/e2e/` | `make test-e2e` when feasible; otherwise CI runs it on the PR |
 | `go.mod` `toolchain` line, `Dockerfile` | `make check-go-version` (see [Go version](../../../docs/build-and-release.md#go-version)) |
 | any new file | `make check-headers` (SPDX license header, see [Development](../../../docs/development.md#license-headers)) |
 
@@ -183,10 +183,12 @@ Do not add labels or reviewers unless asked. Open the PR as a draft (`--draft`) 
 or when it lacks the evidence from real hardware or a real cluster that
 [CONTRIBUTING.md](../../../CONTRIBUTING.md#show-what-you-tested) asks for.
 
-Then post the test comment that the same section requires: each command you ran and its
-result, with only the output that shows it, and what you did not run and
-why (for example, test-e2e left to CI, or no GPU node). Markdown is fine here: the comment
-does not enter git history.
+Then post the test comment that the same section requires. It covers what CI does not
+show: each command you ran beyond CI and its result, with only the output that shows it,
+and what neither you nor CI ran and why (for example, no GPU node, or the full e2e tier).
+When CI covers the whole change, the comment is one line that says so; do not repeat
+what `gh pr checks` already shows. Markdown is fine here: the comment does not enter git
+history.
 
 ```bash
 gh pr comment <number> --body-file - <<'COMMENT'
@@ -238,8 +240,8 @@ gh api -X PATCH repos/{owner}/{repo}/pulls/<number> -f title="<type>(<scope>): <
 error about deprecated classic Projects and leaves the body unchanged; the REST call
 above does not.)
 
-6. If the new commits change behaviour, run the affected checks again and post a new test
-   comment for the new head, as in section 5.
+6. If the new commits change behaviour that CI does not cover, run those checks again and
+   post a new test comment for the new head, as in section 5.
 
 Review fixes count too: a review round that only tightened wording may leave the body
 unchanged, but check it rather than assume. Keep the length discipline from step 4; the

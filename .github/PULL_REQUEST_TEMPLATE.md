@@ -18,7 +18,9 @@ BEFORE OPENING THIS PR (rules: "Pull requests" in CONTRIBUTING.md):
   • Update docs (README / docs/ / python/README.md) if behavior changed
 
 AFTER OPENING THIS PR:
-  • Add a comment with what you ran and what it showed: commands and results.
+  • Add a comment about what CI does not show: what you ran beyond CI and its
+    results, and what you could not run. If CI covers the whole change, say so
+    in one line.
   • A change that shows its effect only on real hardware or a real cluster (GPU,
     MIG, cloud load balancers) needs evidence from one. Without it, keep the PR a
     draft and write "Refs #123", not "Closes #123", for issues that need it.

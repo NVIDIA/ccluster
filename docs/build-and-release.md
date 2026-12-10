@@ -199,3 +199,6 @@ with each job's inputs when changing build or generation dependencies.
   Dependabot PRs and PRs labelled `release` pass. It re-runs on `edited`, `labeled` and
   `unlabeled`, since the release skill's label can arrive after `opened`, has no path
   filter, and is meant to be required in branch protection.
+- `hardware-validation` and `pr-issue` read the PR's labels and description from the API
+  when they run, not from the triggering event. A re-run, or a fork PR's run that a
+  maintainer approves later, would otherwise check the PR as it was when it was triggered.
