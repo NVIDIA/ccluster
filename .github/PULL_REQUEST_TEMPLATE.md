@@ -7,14 +7,28 @@
     types: feat | fix | docs | style | refactor | perf | test | build | ci | chore | revert
     e.g.   feat(catalogs): add retry policy to job_deployment
 
-BEFORE OPENING THIS PR:
+BEFORE OPENING THIS PR (rules: "Pull requests" in CONTRIBUTING.md):
+  • Every PR is for an issue: open one first if none exists
+  • Read every changed line yourself and run the change end to end. Do not open
+    a PR that an agent wrote and submitted without your review.
   • Sign off every commit (DCO):  git commit -s   (enforced by "Check Signed-off-by")
+  • If an AI tool helped write a commit, add a Co-authored-by trailer for it
   • Add or update tests where it makes sense
   • Update docs (README / docs/ / python/README.md) if behavior changed
+
+AFTER OPENING THIS PR:
+  • Add a comment with what you ran and what it showed: commands and results.
+  • A change that shows its effect only on real hardware or a real cluster (GPU,
+    MIG, cloud load balancers) needs evidence from one. Without it, keep the PR a
+    draft and write "Refs #123", not "Closes #123", for issues that need it.
 
 HOW THIS BODY IS USED:
     Everything inside HTML comments (like this block) is stripped from the commit
     message. Whatever visible text you write below becomes the BODY of the
-    squashed commit on `main` — so write it for someone reading `git log`.
-    Reference issues you close, e.g. "closes #123".
+    squashed commit on `main` — so write it for someone reading `git log`:
+    plain text, no Markdown, no test plan.
+    Link the issue this PR is for: "Closes #123" if it resolves it, otherwise
+    "Refs #123".
+    If an AI tool wrote code, tests, docs or this text, end the body with one
+    line such as "AI assistance: <tool and model> drafted the tests."
 -->

@@ -49,7 +49,7 @@ a group only if none of its inputs changed.
 | `config/`, `api/`, RBAC markers | `make helm-generate && git status --short charts/` (must be clean) and `make helm-lint` |
 | `api/`, `config/crd/`, `catalogs/**/*.go`, `hack/pyschema/`, `python/` | `make python-generate && git status --short python/` (must be clean) and `make python-test` |
 | `ui/`, `internal/server/ui/` | `make ui-build ui-test`, and commit the rebuilt `internal/server/ui/dist/` (needs Node, see [Development](../../../docs/development.md#dashboard-ui)) |
-| `test/e2e/` | `make test-e2e` when feasible; say so in the PR if not run |
+| `test/e2e/` | `make test-e2e` when feasible; say so in the test comment (step 5) if not run |
 | `go.mod` `toolchain` line, `Dockerfile` | `make check-go-version` (see [Go version](../../../docs/build-and-release.md#go-version)) |
 | any new file | `make check-headers` (SPDX license header, see [Development](../../../docs/development.md#license-headers)) |
 
@@ -90,7 +90,8 @@ MSG
 
 If your agent tooling adds a co-author trailer of its own, it goes after the body,
 separated by a blank line, and is left out of the PR description. Any "generated
-with" or similar tool footer is left out of both.
+with" or similar tool footer is left out of both; the body's AI assistance line (item
+4 below) is the disclosure instead.
 
 ### Subject line
 
@@ -113,6 +114,17 @@ Plain text, not Markdown. It is the squash-merge commit message.
 2. A blank line, then a hyphen bullet list of the major changes. Each bullet is one or two
    complete sentences that name the concrete thing that changed and say what it does now.
    Order by importance, not by file.
+3. A blank line, then the issue line: Closes #N when the PR resolves the issue, otherwise
+   Refs #N. Every PR links an issue, as
+   [CONTRIBUTING.md](../../../CONTRIBUTING.md#make-each-pull-request-worth-a-review)
+   requires; when you do not know which one, ask the user which to link or whether to
+   open one.
+4. When an AI tool wrote any of the change or the message, a blank line, then one closing
+   sentence naming the tool and model and what it did, as "Disclose AI assistance" in
+   [CONTRIBUTING.md](../../../CONTRIBUTING.md#disclose-ai-assistance) requires:
+   AI assistance: <tool and model> <what it did>. It comes after the issue line, wraps
+   like the rest of the body, and appears in both the commit body and the PR
+   description.
 
 Keep it short. The body is a summary a reviewer reads before the diff, not a narration of
 the diff: three to five bullets for a typical PR, one line of prose where one is enough,
@@ -143,6 +155,11 @@ control-plane operator writes into Argo CD.
   and renamed <namespace>-<name>.
 - Applications now live in the CCLComponentSet's own namespace rather
   than the Argo CD namespace.
+
+Closes #<issue>
+
+AI assistance: <tool and model> drafted the reconciler changes and
+their envtest specs.
 ```
 
 Prefer one commit per PR. If there are several, the PR body must still stand alone,
@@ -159,7 +176,23 @@ gh pr create --title "<type>(<scope>): <summary>" --body-file - <<'BODY'
 BODY
 ```
 
-Do not add labels, reviewers or a draft flag unless asked. Report the PR URL to the user.
+Do not add labels or reviewers unless asked. Open the PR as a draft (`--draft`) when asked,
+or when the change shows its effect only on real hardware or a real cluster and you have
+no evidence from one; such a PR links its issues with Refs #N, not Closes #N.
+
+Then post the test comment that
+[CONTRIBUTING.md](../../../CONTRIBUTING.md#show-what-you-tested) requires: each command
+you ran and its result, with only the output that shows it, and what you did not run and
+why (for example, test-e2e left to CI, or no GPU node). Markdown is fine here: the comment
+does not enter git history.
+
+```bash
+gh pr comment <number> --body-file - <<'COMMENT'
+<commands and results>
+COMMENT
+```
+
+Report the PR URL to the user.
 
 ## 6. After opening
 
@@ -170,9 +203,10 @@ gh pr checks <number>
 ```
 
 `lint`, `test`, `test-e2e`, `test-python` and `test-ui` carry `paths:` filters and legitimately show
-as skipped for PRs that do not touch their inputs. `test-chart`, `dco` and `pr-title`
-always run. Fix a red check on the same branch with another signed-off commit; do not
-force-push over review history unless the user asks for a rebase.
+as skipped for PRs that do not touch their inputs. `test-chart`, `dco`, `pr-title`,
+`pr-issue` and `hardware-validation` always run. Fix a red check on the same branch with
+another signed-off commit; do not force-push over review history unless the user asks
+for a rebase.
 
 ## 7. Adding commits to an open PR
 
@@ -201,6 +235,9 @@ gh api -X PATCH repos/{owner}/{repo}/pulls/<number> -f title="<type>(<scope>): <
 (`gh pr edit` also works in principle, but on this repository it fails with a GraphQL
 error about deprecated classic Projects and leaves the body unchanged; the REST call
 above does not.)
+
+6. If the new commits change behaviour, run the affected checks again and post a new test
+   comment for the new head, as in step 5.
 
 Review fixes count too: a review round that only tightened wording may leave the body
 unchanged, but check it rather than assume. Keep the length discipline from step 4; the

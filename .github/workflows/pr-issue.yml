@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Require every PR to link an issue of this repository in its description, as "Closes #N"
+# (or another closing keyword) or "Refs #N". The number must be an existing issue, not a
+# PR. Dependabot PRs and PRs labelled release are exempt. See "Pull requests" in
+# CONTRIBUTING.md. Self-contained (no third-party actions).
+name: PR Issue
+
+on:
+  pull_request:
+    # edited re-checks when the description changes; labeled and unlabeled when the
+    # release label changes; synchronize re-runs on new commits so the required check
+    # reports against the latest head SHA.
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+    branches: [main]
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  pr-issue:
+    name: Check linked issue
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the description links an issue
+        env:
+          # Passed via env (never inlined into the script) to avoid injection.
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          IS_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release') }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${PR_AUTHOR}" = "dependabot[bot]" ] || [ "${IS_RELEASE}" = "true" ]; then
+            echo "Dependabot and release PRs need no linked issue."
+            exit 0
+          fi
+
+          # GitHub strips HTML comments from the squash commit, and the template's
+          # comment holds example references, so only visible text counts.
+          visible="$(printf '%s' "${PR_BODY}" | perl -0777 -pe 's/<!--.*?-->//gs')"
+          refs='(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? +'
+          targets="(#|${REPO}#|https://github\.com/${REPO}/issues/)[0-9]+"
+          numbers="$(printf '%s\n' "${visible}" \
+            | grep -oiE "(^|[^[:alnum:]_])${refs}${targets}" \
+            | grep -oE '[0-9]+$' | sort -un || true)"
+
+          for n in ${numbers}; do
+            # On a 404 gh prints the error JSON to stdout, so overwrite it.
+            kind="$(gh api "repos/${REPO}/issues/${n}" \
+              --jq 'if .pull_request then "pull request" else "issue" end')" || kind="missing"
+            echo "#${n}: ${kind}"
+            if [ "${kind}" = "issue" ]; then
+              echo "The description links issue #${n}. ✅"
+              exit 0
+            fi
+          done
+
+          echo "::error::Link the issue this PR is for in its description: \"Closes #N\" if the PR resolves it, otherwise \"Refs #N\". Open an issue first if none exists. See CONTRIBUTING.md."
+          exit 1

@@ -189,3 +189,13 @@ with each job's inputs when changing build or generation dependencies.
   [Go version](#go-version).
 - `dco` and `pr-title` enforce sign-off and the Conventional Commit PR title. The repository
   squash-merges the PR title and body into commit history; follow the commit skill's format.
+- `hardware-validation` fails while the PR carries the `needs-hardware-validation` label,
+  which a maintainer adds when a change needs evidence from real hardware or a real
+  cluster (see "Pull requests" in [CONTRIBUTING.md](../CONTRIBUTING.md)). It re-runs on
+  `labeled` and `unlabeled`, has no path filter, and is meant to be required in branch
+  protection.
+- `pr-issue` fails unless the PR description's visible text links an existing issue of
+  this repository with a closing keyword or `Refs`; a number that is a PR does not count.
+  Dependabot PRs and PRs labelled `release` pass. It re-runs on `edited`, `labeled` and
+  `unlabeled`, since the release skill's label can arrive after `opened`, has no path
+  filter, and is meant to be required in branch protection.
