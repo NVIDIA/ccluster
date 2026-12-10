@@ -6,12 +6,14 @@ SPDX-License-Identifier: Apache-2.0
 package ip
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
+	"github.com/NVIDIA/ccluster/internal/controller/boundedlist"
 	verifierregistry "github.com/NVIDIA/ccluster/internal/registry/verifier_registry"
 )
 
@@ -113,7 +116,7 @@ func (r *CCLClusterConfigReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, err
 	}
 
-	loadBalancers, conflicts, err := r.observeLoadBalancers(ctx)
+	loadBalancers, conflicts, over, err := r.observeLoadBalancers(ctx)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -123,18 +126,20 @@ func (r *CCLClusterConfigReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	total, failing := r.verify(ctx, config.Spec, verifyTimeout, verifyGrace)
 
-	verified := verifiedCondition(total, failing, conflicts)
+	verified := verifiedCondition(total, failing, conflicts, over)
 	previous := apimeta.FindStatusCondition(config.Status.Conditions, cclusternvidiacomv1alpha1.CCLClusterConfigConditionVerified)
 	if previous == nil || previous.Status != verified.Status || previous.Message != verified.Message {
+		// The full lists, which the condition message bounds.
 		log.Info("Verified cluster_base components", "verified", total-len(failing),
-			"total", total, "failing", describe(failing), "conflicts", conflicts)
+			"total", total, "failing", describe(failing), "conflicts", conflicts,
+			"loadBalancersFound", over.found, "loadBalancersLeftOut", over.leftOut)
 	}
 
 	if err := r.setStatus(ctx, &config, verified, loadBalancers); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	if len(failing) > 0 || len(conflicts) > 0 {
+	if len(failing) > 0 || len(conflicts) > 0 || over.found > 0 {
 		return ctrl.Result{RequeueAfter: recheckWhileFailing}, nil
 	}
 	return ctrl.Result{RequeueAfter: recheckWhenVerified}, nil
@@ -238,9 +243,13 @@ func (r *CCLClusterConfigReconciler) verify(
 // and has not returned since.
 var errStillRunning = errors.New("still running since an earlier pass")
 
-// verifiedCondition turns the verification outcome, and any LoadBalancer label values
-// claimed by more than one Service, into the Verified condition.
-func verifiedCondition(total int, failing []failure, conflicts []string) metav1.Condition {
+// verifiedCondition turns the verification outcome, any LoadBalancer label values
+// claimed by more than one Service, and any labelled LoadBalancers left out past
+// MaxLoadBalancers into the Verified condition. One reason covers them, in that order of
+// precedence: failing components, then conflicts, which the user must resolve by hand,
+// then the overflow. The message describes every one that applies, each list bounded by
+// boundedlist.Join.
+func verifiedCondition(total int, failing []failure, conflicts []string, over overflow) metav1.Condition {
 	condition := metav1.Condition{Type: cclusternvidiacomv1alpha1.CCLClusterConfigConditionVerified, Status: metav1.ConditionFalse}
 	switch {
 	case len(failing) > 0:
@@ -250,13 +259,24 @@ func verifiedCondition(total int, failing []failure, conflicts []string) metav1.
 	case len(conflicts) > 0:
 		condition.Reason = cclusternvidiacomv1alpha1.CCLClusterConfigReasonLoadBalancerConflict
 		condition.Message = fmt.Sprintf("All %d cluster_base components are installed and configured", total)
+	case over.found > 0:
+		condition.Reason = cclusternvidiacomv1alpha1.CCLClusterConfigReasonLoadBalancerLimitExceeded
+		condition.Message = fmt.Sprintf("All %d cluster_base components are installed and configured", total)
 	default:
 		condition.Status = metav1.ConditionTrue
 		condition.Reason = cclusternvidiacomv1alpha1.CCLClusterConfigReasonComponentsVerified
 		condition.Message = fmt.Sprintf("All %d cluster_base components are installed and configured", total)
 	}
 	if len(conflicts) > 0 {
-		condition.Message += "; conflicting LoadBalancers: " + strings.Join(conflicts, "; ")
+		condition.Message += "; conflicting LoadBalancers: " + boundedlist.Join(conflicts, "; ")
+	}
+	if over.found > 0 {
+		leftOut := make([]string, len(over.leftOut))
+		for i, name := range over.leftOut {
+			leftOut[i] = strconv.Quote(name)
+		}
+		condition.Message += fmt.Sprintf("; found %d LoadBalancers, kept the %d oldest and left out %s",
+			over.found, cclusternvidiacomv1alpha1.MaxLoadBalancers, boundedlist.Join(leftOut, ", "))
 	}
 	return condition
 }
@@ -271,9 +291,17 @@ func describe(failing []failure) []string {
 	return described
 }
 
+// overflow is what observeLoadBalancers left out past MaxLoadBalancers: how many
+// labelled LoadBalancers it found, conflicts aside, and the label values it left out,
+// oldest first. found is zero when nothing was left out.
+type overflow struct {
+	found   int
+	leftOut []string
+}
+
 // observeLoadBalancers returns the address of every Service of type LoadBalancer labelled
-// LabelLoadBalancer, one per label value and sorted by it, and describes each value more
-// than one such Service carries.
+// LabelLoadBalancer, one per label value and sorted by it, describes each value more
+// than one such Service carries, and reports any left out past MaxLoadBalancers.
 //
 // A chart opts a LoadBalancer in by labelling its Service, with a value of its choosing
 // that the operator only reports: the catalog's ingress_nginx chart uses "ingress". The
@@ -283,12 +311,17 @@ func describe(failing []failure) []string {
 // Argo CD or Helm release state. A value claimed by two Services has no right answer, so
 // it is left out and returned as a conflict for the Verified condition. A failed list is
 // returned, so the pass is retried rather than reporting no LoadBalancers.
+//
+// Past MaxLoadBalancers, the schema's limit on status.loadBalancers, the oldest Services
+// are kept, by creationTimestamp with the label value breaking ties: a new LoadBalancer
+// never pushes out one whose record is already published, as one whose value sorts
+// earlier would if the first by label value were kept.
 func (r *CCLClusterConfigReconciler) observeLoadBalancers(
 	ctx context.Context,
-) ([]cclusternvidiacomv1alpha1.LoadBalancerStatus, []string, error) {
+) ([]cclusternvidiacomv1alpha1.LoadBalancerStatus, []string, overflow, error) {
 	var services corev1.ServiceList
 	if err := r.List(ctx, &services, client.HasLabels{cclusternvidiacomv1alpha1.LabelLoadBalancer}); err != nil {
-		return nil, nil, fmt.Errorf("listing LoadBalancer Services: %w", err)
+		return nil, nil, overflow{}, fmt.Errorf("listing LoadBalancer Services: %w", err)
 	}
 	byName := map[string][]corev1.Service{}
 	for _, service := range services.Items {
@@ -300,7 +333,11 @@ func (r *CCLClusterConfigReconciler) observeLoadBalancers(
 
 	// A cached list has no order of its own; sorting keeps the status and the Verified
 	// message unchanged from one pass to the next.
-	var loadBalancers []cclusternvidiacomv1alpha1.LoadBalancerStatus
+	type candidate struct {
+		name    string
+		service corev1.Service
+	}
+	var candidates []candidate
 	var conflicts []string
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		claimants := byName[name]
@@ -313,9 +350,28 @@ func (r *CCLClusterConfigReconciler) observeLoadBalancers(
 			conflicts = append(conflicts, fmt.Sprintf("%q is on %s", name, strings.Join(services, ", ")))
 			continue
 		}
-		loadBalancers = append(loadBalancers, loadBalancerStatus(name, claimants[0].Status.LoadBalancer.Ingress))
+		candidates = append(candidates, candidate{name: name, service: claimants[0]})
 	}
-	return loadBalancers, conflicts, nil
+
+	var over overflow
+	if len(candidates) > cclusternvidiacomv1alpha1.MaxLoadBalancers {
+		// candidates is in label value order, so a stable sort by age breaks ties by it.
+		slices.SortStableFunc(candidates, func(a, b candidate) int {
+			return a.service.CreationTimestamp.Compare(b.service.CreationTimestamp.Time)
+		})
+		over.found = len(candidates)
+		for _, c := range candidates[cclusternvidiacomv1alpha1.MaxLoadBalancers:] {
+			over.leftOut = append(over.leftOut, c.name)
+		}
+		candidates = candidates[:cclusternvidiacomv1alpha1.MaxLoadBalancers]
+		slices.SortFunc(candidates, func(a, b candidate) int { return cmp.Compare(a.name, b.name) })
+	}
+
+	loadBalancers := make([]cclusternvidiacomv1alpha1.LoadBalancerStatus, 0, len(candidates))
+	for _, c := range candidates {
+		loadBalancers = append(loadBalancers, loadBalancerStatus(c.name, c.service.Status.LoadBalancer.Ingress))
+	}
+	return loadBalancers, conflicts, over, nil
 }
 
 // loadBalancerStatus takes the first IP and the first hostname a LoadBalancer Service

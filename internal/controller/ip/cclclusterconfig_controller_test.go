@@ -8,6 +8,7 @@ package ip
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -459,6 +460,34 @@ var _ = Describe("CCLClusterConfig Controller's LoadBalancers", func() {
 		Expect(condition.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLClusterConfigReasonLoadBalancerConflict))
 		Expect(condition.Message).To(Equal("All 1 cluster_base components are installed and configured; " +
 			`conflicting LoadBalancers: "ingress" is on default/ingress-a, default/ingress-b`))
+	})
+
+	It("lists at most MaxLoadBalancers, reports the rest in Verified, and recovers when one goes", func() {
+		services := make([]*corev1.Service, 0, cclusternvidiacomv1alpha1.MaxLoadBalancers+1)
+		for i := range cclusternvidiacomv1alpha1.MaxLoadBalancers + 1 {
+			name := fmt.Sprintf("lb-%03d", i)
+			services = append(services, service(name, corev1.ServiceTypeLoadBalancer, labelled(name),
+				corev1.LoadBalancerIngress{IP: "192.0.2.40"}))
+		}
+		result, err := reconciler.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(recheckWhileFailing))
+
+		// The status write went through: a list past the schema's MaxItems would have
+		// been rejected whole.
+		Expect(status().LoadBalancers).To(HaveLen(cclusternvidiacomv1alpha1.MaxLoadBalancers))
+		condition := verified()
+		Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+		Expect(condition.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLClusterConfigReasonLoadBalancerLimitExceeded))
+		Expect(condition.Message).To(ContainSubstring(fmt.Sprintf(
+			"found %d LoadBalancers, kept the %d oldest and left out ",
+			cclusternvidiacomv1alpha1.MaxLoadBalancers+1, cclusternvidiacomv1alpha1.MaxLoadBalancers)))
+
+		By("deleting one Service, which brings the count back to the limit")
+		Expect(k8sClient.Delete(ctx, services[0])).To(Succeed())
+		reconcileOnce()
+		Expect(status().LoadBalancers).To(HaveLen(cclusternvidiacomv1alpha1.MaxLoadBalancers))
+		Expect(verified().Status).To(Equal(metav1.ConditionTrue))
 	})
 
 	It("reports a conflict next to failing components", func() {

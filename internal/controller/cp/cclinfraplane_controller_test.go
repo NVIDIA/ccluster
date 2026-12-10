@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -1505,6 +1506,27 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonInvalidLoadBalancer)
 				condition := apimeta.FindStatusCondition(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLInfraPlaneConditionDNSReady)
 				Expect(condition.Message).To(ContainSubstring(`"Bad_Name"`))
+			})
+
+			It("should keep the status writable however many LoadBalancers are invalid", func() {
+				settle()
+
+				// Valid label values that are not DNS labels: the CRD accepts them, and each
+				// adds a long IsDNS1123Label error to DNSReady. Listed in full, 150 of them
+				// would pass the 32768 characters a condition message may hold, and the API
+				// server would reject the whole status write.
+				lbs := make([]cclusternvidiacomv1alpha1.LoadBalancerStatus, 150)
+				for i := range lbs {
+					lbs[i] = cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: fmt.Sprintf("My_LB_%03d", i), IP: "192.0.2.60"}
+				}
+				infraPlane := reportLoadBalancers(lbs...)
+
+				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonInvalidLoadBalancer)
+				condition := apimeta.FindStatusCondition(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLInfraPlaneConditionDNSReady)
+				Expect(condition.Message).To(HavePrefix("no record for LoadBalancers whose name cannot be a DNS label"))
+				Expect(condition.Message).To(HaveSuffix("; and 140 more"))
+				Expect(len(condition.Message)).To(BeNumerically("<", 8192))
+				Expect(infraPlane.Status.ClusterConfig.LoadBalancers).To(HaveLen(150))
 			})
 
 			It("should report a LoadBalancer whose address is not valid, copying it unchanged", func() {

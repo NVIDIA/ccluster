@@ -23,6 +23,7 @@ import (
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	externaldnsv1alpha1 "github.com/NVIDIA/ccluster/internal/api/externaldns/v1alpha1"
+	"github.com/NVIDIA/ccluster/internal/controller/boundedlist"
 )
 
 // wildcardTTLSeconds is the TTL of the wildcard records, in seconds, short so that
@@ -81,7 +82,7 @@ func (r *CCLInfraPlaneReconciler) reconcileDNS(
 
 	endpoints, invalid := wildcardEndpoints(r.domainOf(infraPlane), clusterConfig)
 	invalidMessage := "no record for LoadBalancers whose name cannot be a DNS label or whose " +
-		"address is not valid: " + strings.Join(invalid, "; ")
+		"address is not valid: " + boundedlist.Join(invalid, "; ")
 	if len(endpoints) == 0 {
 		// No requeue: the address arrives through the watch on the CCLClusterConfig.
 		if err := r.deleteDNSEndpoint(ctx, infraPlane); err != nil {
@@ -118,12 +119,14 @@ func (r *CCLInfraPlaneReconciler) reconcileDNS(
 	case err != nil:
 		return failed(err)
 	case op != controllerutil.OperationResultNone:
+		// Every record, which the condition message bounds; the DNSEndpoint holds them too.
 		log.Info("Applied DNSEndpoint", "dnsEndpoint", dnsEndpoint.Name,
-			"dnsEndpointNamespace", dnsEndpoint.Namespace, "records", describeRecords(endpoints),
+			"dnsEndpointNamespace", dnsEndpoint.Namespace,
+			"records", strings.Join(describeRecords(endpoints), ", "), "invalid", invalid,
 			"operation", op)
 	}
 
-	records := describeRecords(endpoints)
+	records := boundedlist.Join(describeRecords(endpoints), ", ")
 	switch {
 	case dnsEndpoint.Status.ObservedGeneration < dnsEndpoint.Generation:
 		// No requeue: external-dns writing the DNSEndpoint's status is an event.
@@ -151,7 +154,8 @@ func (r *CCLInfraPlaneReconciler) reconcileDNS(
 // (LoadBalancerStatus.Canonical) gets none and is described in invalid instead: its
 // ccluster.nvidia.com/loadbalancer label value may hold characters a DNS label may not,
 // and its address arrives as the infra-plane cluster reported it, with only its length
-// checked by the schema.
+// checked by the schema. So does an entry AdmitLoadBalancers leaves out of the
+// status.clusterConfig copy, so the copy and the published records always agree.
 func wildcardEndpoints(
 	domain string,
 	clusterConfig *cclusternvidiacomv1alpha1.CCLClusterConfigStatus,
@@ -159,7 +163,8 @@ func wildcardEndpoints(
 	if clusterConfig == nil {
 		return nil, nil
 	}
-	for _, lb := range clusterConfig.LoadBalancers {
+	admitted, invalid := cclusternvidiacomv1alpha1.AdmitLoadBalancers(clusterConfig.LoadBalancers)
+	for _, lb := range admitted {
 		dnsName := "*." + lb.Name + "." + domain
 		errs := validation.IsDNS1123Label(lb.Name)
 		if len(dnsName) > validation.DNS1123SubdomainMaxLength {
@@ -205,14 +210,14 @@ func wildcardEndpoint(
 	return endpoint
 }
 
-// describeRecords lists records as "<name> <type> <target>", separated by commas.
-func describeRecords(endpoints []externaldnsv1alpha1.Endpoint) string {
+// describeRecords describes each record as "<name> <type> <target>".
+func describeRecords(endpoints []externaldnsv1alpha1.Endpoint) []string {
 	records := make([]string, 0, len(endpoints))
 	for _, endpoint := range endpoints {
 		records = append(records, fmt.Sprintf("%s %s %s",
 			endpoint.DNSName, endpoint.RecordType, strings.Join(endpoint.Targets, ",")))
 	}
-	return strings.Join(records, ", ")
+	return records
 }
 
 // applyDNSEndpoint creates or updates infraPlane's DNSEndpoint in DNSEndpointNamespace,

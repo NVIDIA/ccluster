@@ -23,7 +23,9 @@ type CCLClusterConfigStatusApplyConfiguration struct {
 	// Condition types reported by the infra-plane operator:
 	// - "Verified": every catalogs/cluster_base component is installed in this
 	// cluster and configured for it. When False, the message names the charts
-	// that failed verification.
+	// that failed verification, the LoadBalancer label values claimed by more
+	// than one Service (LoadBalancerConflict), or the labelled LoadBalancers
+	// left out past MaxLoadBalancers (LoadBalancerLimitExceeded).
 	//
 	// The status of each condition is one of True, False, or Unknown.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
@@ -36,8 +38,11 @@ type CCLClusterConfigStatusApplyConfiguration struct {
 	Domain *string `json:"domain,omitempty"`
 	// loadBalancers are the cluster's LoadBalancer Services labelled
 	// ccluster.nvidia.com/loadbalancer, one per label value, as the infra-plane operator
-	// last observed them. A value carried by more than one Service is left out and
-	// reported in the Verified condition.
+	// last observed them, sorted by label value. A value carried by more than one Service
+	// is left out and reported in the Verified condition. At most MaxLoadBalancers are
+	// listed: past that the infra-plane operator keeps the oldest Services, so a new
+	// LoadBalancer never pushes out one already published, and reports the rest in the
+	// Verified condition.
 	LoadBalancers []LoadBalancerStatusApplyConfiguration `json:"loadBalancers,omitempty"`
 }
 

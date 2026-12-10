@@ -440,6 +440,19 @@ func (r *CCLInfraPlaneReconciler) setUnavailable(
 	return infraPlaneStatusResult(ctx, ctrl.Result{}, statusErr, dnsErr)
 }
 
+// admittedClusterConfig returns a copy of clusterConfig holding only the LoadBalancers
+// the schema of status.clusterConfig accepts (AdmitLoadBalancers): one entry it rejects
+// would fail the whole CCLInfraPlane status write, conditions included.
+// wildcardEndpoints, which applies the same rule, reports what is left out in DNSReady.
+func admittedClusterConfig(
+	clusterConfig *cclusternvidiacomv1alpha1.CCLClusterConfigStatus,
+) *cclusternvidiacomv1alpha1.CCLClusterConfigStatus {
+	copied := clusterConfig.DeepCopy()
+	copied.LoadBalancers, _ = cclusternvidiacomv1alpha1.AdmitLoadBalancers(copied.LoadBalancers)
+
+	return copied
+}
+
 // patchStatus records the controller's observations, including the source credentials
 // version that produced ClusterConfigApplied. An empty credentials version clears it.
 //
@@ -457,7 +470,7 @@ func (r *CCLInfraPlaneReconciler) patchStatus(
 	base := infraPlane.DeepCopy()
 
 	if clusterConfig != nil {
-		infraPlane.Status.ClusterConfig = clusterConfig
+		infraPlane.Status.ClusterConfig = admittedClusterConfig(clusterConfig)
 	}
 	for _, condition := range conditions {
 		condition.ObservedGeneration = infraPlane.Generation

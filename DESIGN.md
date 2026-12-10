@@ -265,8 +265,13 @@ being deleted.
 
 The controller also **watches** each infra-plane cluster's `CCLClusterConfig`, so a change
 there — the infra-plane operator writing its status, or someone editing or deleting the
-object — reconciles the `CCLInfraPlane` at once. Each reconcile copies the singleton's status,
-verbatim, into `status.clusterConfig`. That field reuses the `CCLClusterConfigStatus` type
+object — reconciles the `CCLInfraPlane` at once. Each reconcile copies the singleton's status
+into `status.clusterConfig`, verbatim except for `loadBalancers` entries that field's schema
+would reject (`v1alpha1.AdmitLoadBalancers`): a name that is empty or longer than 63
+characters, an address longer than the schema allows, a name already listed, and any entry
+past 256. The infra-plane cluster may run an older CRD and operator, or have its status
+written by hand, and one such entry would fail the whole status write, conditions included.
+Those entries get no DNS record either, and `DNSReady` reports them. That field reuses the `CCLClusterConfigStatus` type
 rather than merging its conditions into the CCLInfraPlane's own: the two sets of conditions
 and observedGenerations describe different objects. New fields the infra-plane operator
 reports flow through without a control-plane change, such as `loadBalancers`, each of
@@ -335,7 +340,10 @@ checked: an IP is published in canonical form, an IPv4-mapped IPv6 one as IPv4, 
 with a zone is refused, as is a hostname that is not a lowercase DNS name or is an IP.
 Such a LoadBalancer gets no record and is reported in `DNSReady`; the rest are
 published. The copy in `status.clusterConfig` keeps the address unchanged, so the report
-stays while the plane cannot be reached.
+stays while the plane cannot be reached. `DNSReady` lists the first ten such LoadBalancers,
+and the first ten records, then how many more there are, so its message stays within the
+32768 characters a condition allows however many there are; the `DNSEndpoint` holds every
+record, and the operator logs both lists in full.
 
 - **Which zone.** external-dns picks it, not the operator and not the API: of the public
   zones it manages, the most specific one the record's name falls under. One zone for the
@@ -405,8 +413,8 @@ cannot pair a new credentials version with a condition from a different reconcil
 does not mean it wrote the records; see the gap above), or `False` with
 `LoadBalancerPending` (the plane reports no LoadBalancer with an address), `Pending`
 (external-dns has not read the current `DNSEndpoint` yet), `InvalidLoadBalancer` (a
-LoadBalancer's name cannot make a record name, or its address is not valid; the others'
-records are still written), `DNSEndpointCRDMissing` (external-dns is not installed),
+LoadBalancer's name cannot make a record name, its address is not valid, or the entry is one
+`status.clusterConfig`'s schema rejects; the others' records are still written), `DNSEndpointCRDMissing` (external-dns is not installed),
 `DNSEndpointConflict` (the name is another plane's) or `DNSDisabled` (`--dns-enabled` is
 off), or `Unknown/DNSEndpointError` (writing or deleting the `DNSEndpoint` failed, with the
 error as the message). It is written in the same status patch, a `DNSEndpointError` too, so
@@ -505,7 +513,7 @@ LoadBalancers (below):
 
 | Condition | Meaning |
 | --- | --- |
-| `Verified` | `True/ComponentsVerified` when every cluster_base component passes; `False/ComponentsNotVerified` with a message naming each failing chart and why it failed; `False/LoadBalancerConflict` when they all pass but two LoadBalancer Services carry the same `ccluster.nvidia.com/loadbalancer` value. Conflicts are appended to the message either way. |
+| `Verified` | `True/ComponentsVerified` when every cluster_base component passes; `False/ComponentsNotVerified` with a message naming each failing chart and why it failed; `False/LoadBalancerConflict` when they all pass but two LoadBalancer Services carry the same `ccluster.nvidia.com/loadbalancer` value; `False/LoadBalancerLimitExceeded` when they all pass, no value conflicts, but more than 256 labelled LoadBalancers exist. Conflicts and the LoadBalancers left out are appended to the message either way, the first ten of each, then how many more. |
 
 A Verifier's error is not a reconcile error: it is the answer, reported rather than retried. The
 operator writes nothing but this status, and its ClusterRole grants nothing but the
@@ -524,7 +532,13 @@ write nor be dropped without a trace. Checking it in the schema would need CEL's
 library, which a CRD can use only from Kubernetes 1.31, and a cap on the list to fit CEL's
 cost budget. An entry whose address is not assigned yet has both empty, so "pending" reads
 differently from "absent". A value two Services carry has no right answer: it is left out
-of the list and reported in `Verified` instead. The value is the chart's to choose and
+of the list and reported in `Verified` instead. The list holds at most 256 entries
+(`v1alpha1.MaxLoadBalancers`, the schema's `maxItems`), so neither this status nor the
+`CCLInfraPlane` copy can grow past what the API server accepts. Past that the operator keeps
+the 256 oldest Services, by `creationTimestamp` with the label value breaking ties, still
+listed by label value, and reports the count and the first ten left out in `Verified`
+(`LoadBalancerLimitExceeded`). Oldest first means a new LoadBalancer never pushes out one
+whose record is already published, as keeping the first 256 by label value would. The value is the chart's to choose and
 becomes the plane's subdomain: the cp operator points `*.<value>.<domain>` at it (§3), so it
 has to be a DNS label and unique on the cluster, and neither operator treats any value
 specially. The catalog's `ingress_nginx` chart labels its controller Service `ingress`, and
@@ -1057,7 +1071,7 @@ forever despite syncing perfectly well, and since release requires `Healthy` **a
 | `CCLComponentSet` | `Validated` | Every `infraPlaneRef` resolves to a CCLInfraPlane that is `Available` for its current generation. Reasons: `ComponentsAccepted`, `InfraPlaneNotFound`, `InfraPlaneNotReady`. |
 | `CCLComponentSet` | `ComponentsApplied` | The current spec has been written for the components the rollout has reached; the message counts them (§5). Reasons: `ApplicationsCreated`, `ApplicationCRDMissing`, `ApplicationConflict`, `ApplicationFailed`. |
 | `CCLComponentSet` | `Progressing` | `True/WaveSyncing` while the rollout is advancing, with a message naming the component being waited on and whether it waits for Argo CD to sync the spec the operator wrote or for what it deployed to become healthy; `True/WaveSyncFailed` when the last sync of the current spec failed, with Argo CD's message, until a later sync of it succeeds; `True/ComponentRemoving` once every component has finished and the Applications of removed components are being deleted, naming the one being waited on; `True` with the `Validated` reason, such as `InfraPlaneNotFound`, when validation failed and the component being waited on needs the operator to write or delete its Application; `False/RolloutComplete` when every component has synced the current spec and is healthy, and no removed component's Application is left. |
-| `CCLClusterConfig` | `Verified` | Every `catalogs/cluster_base` component is installed in the infra-plane cluster and configured for it, and no two LoadBalancers share a name (§3a). Reasons: `ComponentsVerified`, `ComponentsNotVerified`, `LoadBalancerConflict`. |
+| `CCLClusterConfig` | `Verified` | Every `catalogs/cluster_base` component is installed in the infra-plane cluster and configured for it, no two LoadBalancers share a name, and at most 256 are labelled (§3a). Reasons: `ComponentsVerified`, `ComponentsNotVerified`, `LoadBalancerConflict`, `LoadBalancerLimitExceeded`. |
 
 `ApplicationCRDMissing` is reported rather than returned as an error: Argo CD may simply not
 be installed yet (`make deploy-cp ARGOCD=false`, or the operator started first), and no

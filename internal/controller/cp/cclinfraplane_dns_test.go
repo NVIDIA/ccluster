@@ -9,6 +9,8 @@ package cp
 // CCLClusterConfig schema accepts them all, so the controller suite covers one end to end.
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,8 +60,8 @@ func TestWildcardEndpointsRejectInvalidAddresses(t *testing.T) {
 			if tc.record != nil {
 				want = []externaldnsv1alpha1.Endpoint{*tc.record, validRecord}
 			}
-			if describeRecords(endpoints) != describeRecords(want) {
-				t.Errorf("records = %s, want %s", describeRecords(endpoints), describeRecords(want))
+			if !slices.Equal(describeRecords(endpoints), describeRecords(want)) {
+				t.Errorf("records = %q, want %q", describeRecords(endpoints), describeRecords(want))
 			}
 			switch {
 			case tc.invalid == "" && len(invalid) > 0:
@@ -73,4 +75,75 @@ func TestWildcardEndpointsRejectInvalidAddresses(t *testing.T) {
 
 func lbStatus(ip, hostname string) cclusternvidiacomv1alpha1.LoadBalancerStatus {
 	return cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: apiLoadBalancer, IP: ip, Hostname: hostname}
+}
+
+// TestSchemaRejectedLoadBalancers: an entry the schema of status.clusterConfig rejects,
+// which an infra-plane cluster on an older CRD or operator can still report, is left out
+// of both the copy and the published records, and reported. The copy and the records
+// stay in agreement.
+func TestSchemaRejectedLoadBalancers(t *testing.T) {
+	const domain = "gpu-a.team-a.example.com"
+	const rejectedIP = "192.0.2.50"
+	many := make([]cclusternvidiacomv1alpha1.LoadBalancerStatus, cclusternvidiacomv1alpha1.MaxLoadBalancers+1)
+	for i := range many {
+		many[i] = cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: fmt.Sprintf("lb-%03d", i), IP: rejectedIP}
+	}
+	for _, tc := range []struct {
+		name         string
+		lbs          []cclusternvidiacomv1alpha1.LoadBalancerStatus
+		wantNames    []string
+		wantRejected string
+	}{
+		{
+			name: "empty name",
+			lbs: []cclusternvidiacomv1alpha1.LoadBalancerStatus{
+				{IP: rejectedIP}, {Name: ingressLoadBalancer, IP: "192.0.2.51"}},
+			wantNames:    []string{ingressLoadBalancer},
+			wantRejected: `"": name must be 1 to 63 characters`,
+		},
+		{
+			name: "a name listed twice",
+			lbs: []cclusternvidiacomv1alpha1.LoadBalancerStatus{
+				{Name: ingressLoadBalancer, IP: rejectedIP}, {Name: ingressLoadBalancer, IP: "192.0.2.51"}},
+			wantNames:    []string{ingressLoadBalancer},
+			wantRejected: strconv.Quote(ingressLoadBalancer) + ": listed more than once",
+		},
+		{
+			name:         "past the limit",
+			lbs:          many,
+			wantNames:    nil, // checked by count below
+			wantRejected: fmt.Sprintf(`"lb-%03d": past the limit`, cclusternvidiacomv1alpha1.MaxLoadBalancers),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reported := &cclusternvidiacomv1alpha1.CCLClusterConfigStatus{LoadBalancers: tc.lbs}
+			copied := admittedClusterConfig(reported)
+			endpoints, invalid := wildcardEndpoints(domain, reported)
+
+			names := make([]string, len(copied.LoadBalancers))
+			for i, lb := range copied.LoadBalancers {
+				names[i] = lb.Name
+			}
+			if tc.wantNames != nil && !slices.Equal(names, tc.wantNames) {
+				t.Errorf("copied %q, want %q", names, tc.wantNames)
+			}
+			if len(names) > cclusternvidiacomv1alpha1.MaxLoadBalancers {
+				t.Errorf("copied %d LoadBalancers, more than the schema's %d", len(names), cclusternvidiacomv1alpha1.MaxLoadBalancers)
+			}
+			if len(endpoints) != len(copied.LoadBalancers) {
+				t.Fatalf("published %d records for %d copied LoadBalancers", len(endpoints), len(copied.LoadBalancers))
+			}
+			for i, endpoint := range endpoints {
+				if want := "*." + copied.LoadBalancers[i].Name + "." + domain; endpoint.DNSName != want {
+					t.Errorf("record %d is %s, want %s", i, endpoint.DNSName, want)
+				}
+			}
+			if !slices.ContainsFunc(invalid, func(s string) bool { return strings.Contains(s, tc.wantRejected) }) {
+				t.Errorf("invalid = %q, want one containing %q", invalid, tc.wantRejected)
+			}
+			if len(reported.LoadBalancers) != len(tc.lbs) {
+				t.Errorf("admittedClusterConfig changed its argument")
+			}
+		})
+	}
 }
