@@ -15,7 +15,16 @@ gpu-operator:
     strategy: mixed
   migManager:
     config:
-      name: custom-mig-parted-config
+      # Empty, as upstream ships it: the MIG manager then reads the operator's own
+      # default-mig-parted-config, which the operator creates only when no other name
+      # is set and which carries NVIDIA's MIG layouts for every supported GPU. The
+      # operator labels a MIG-capable node nvidia.com/mig.config=all-disabled unless it
+      # already has the label; set the label to pick another layout. On H200 141GB and
+      # H200 NVL: all-balanced (two 1g.18gb, one 2g.35gb and one 3g.71gb), all-1g.18gb,
+      # all-1g.35gb, all-2g.35gb, all-3g.71gb, all-4g.71gb or all-7g.141gb. For layouts
+      # of your own, set name, create: true and data, and the gpu-operator chart
+      # renders that ConfigMap in the release namespace.
+      name: ""
   # On k3d/kind, the "node" is a Docker container that shares the host
   # kernel — the in-cluster NVIDIA driver DaemonSet can't load/unload
   # modules and races with the host's already-loaded driver. For these

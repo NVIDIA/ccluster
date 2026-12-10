@@ -36,6 +36,41 @@ jobs:
       - name: Lint and render the catalog charts
         run: make helm-lint-catalogs
 
+      # The GPU Operator's MIG manager mounts the ConfigMap the ClusterPolicy names and
+      # waits until it exists. An empty name selects the operator's own
+      # default-mig-parted-config, which the operator creates only then; any other name
+      # has to be a ConfigMap the release renders in its own namespace, which need not be
+      # gpu-operator: the component's namespace is the caller's choice.
+      - name: Verify the GPU Operator's MIG manager has its config
+        run: |
+          make yq > /dev/null
+          yq=$(echo bin/yq@*/yq)
+          work=$(mktemp -d)
+          cp -R catalogs/cluster_base/gpu_operator "$work/"
+          helm repo add ccluster-ci-nvidia https://helm.ngc.nvidia.com/nvidia --force-update > /dev/null
+          helm dependency build "$work/gpu_operator" > /dev/null
+          mig_config_rendered() {
+            helm template ci "$work/gpu_operator" -n ccluster-ci "$@" > "$work/out.yaml"
+            name=$("$yq" -N 'select(.kind == "ClusterPolicy") | .spec.migManager.config.name // ""' "$work/out.yaml")
+            if [ -z "$name" ]; then
+              return 0
+            fi
+            found=$(NAME="$name" "$yq" -N 'select(.kind == "ConfigMap" and .metadata.name == strenv(NAME) and .metadata.namespace == "ccluster-ci") | .metadata.name' "$work/out.yaml")
+            if [ -z "$found" ]; then
+              echo "the ClusterPolicy names MIG config $name, but no ConfigMap of that name renders in the release namespace" >&2
+              return 1
+            fi
+          }
+          mig_config_rendered
+          mig_config_rendered --set gpu-operator.migManager.enabled=false
+          mig_config_rendered --set gpu-operator.migManager.config.name=custom-mig \
+            --set gpu-operator.migManager.config.create=true \
+            --set-string 'gpu-operator.migManager.config.data.config\.yaml=version: v1'
+          if mig_config_rendered --set gpu-operator.migManager.config.name=custom-mig 2> /dev/null; then
+            echo "the check accepted a MIG config name that no ConfigMap carries" >&2
+            exit 1
+          fi
+
       # Render both charts and confirm the resources the rest of the repo depends on
       # by name are present. test/e2e and the AGENTS.md recipes hardcode these.
       - name: Render the charts
