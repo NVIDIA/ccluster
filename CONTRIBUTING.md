@@ -36,9 +36,7 @@ every author, maintainers included.
   verify. Link an issue whose acceptance criteria need that hardware with `Refs #123`,
   not a closing keyword such as `Closes #123` or `Fixes #123`, which closes the issue
   on merge.
-- A maintainer may add the `needs-hardware-validation` label to such a pull request. A
-  CI check fails while the label is on, and a maintainer removes it after seeing the
-  evidence.
+- Maintainers do not approve such a pull request until they have seen that evidence.
 
 ### Disclose AI assistance
 

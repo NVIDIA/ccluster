@@ -208,9 +208,9 @@ gh pr checks <number>
 
 `lint`, `test`, `test-e2e`, `test-python` and `test-ui` carry `paths:` filters and legitimately show
 as skipped for PRs that do not touch their inputs. `test-chart`, `headers`, `dco`,
-`pr-title`, `pr-issue` and `hardware-validation` always run. Fix a red check on the same
-branch with another signed-off commit; do not force-push over review history unless the
-user asks for a rebase.
+`pr-title` and `pr-issue` always run. Fix a red check on the same branch with another
+signed-off commit; do not force-push over review history unless the user asks for a
+rebase.
 
 ## 7. Adding commits to an open PR
 
