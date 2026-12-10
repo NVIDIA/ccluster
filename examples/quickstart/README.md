@@ -7,8 +7,8 @@ served by [llama.cpp](https://github.com/ggml-org/llama.cpp) on CPU, so no GPU i
 It is deployed as two component sets, each rolled out in order:
 
 1. `dependencies`: the infra-plane dependencies the model server needs, installed by the
-   control plane (auto-mode): Prometheus, Istio, cert-manager, ingress-nginx, the Let's
-   Encrypt issuer, KEDA and Argo Rollouts.
+   control plane (auto-mode): Prometheus, the Gateway API CRDs, Istio and its shared
+   Gateway, cert-manager, the Let's Encrypt issuer, KEDA and Argo Rollouts.
 2. `qwen`: the model server.
 
 | Directory | Uses | Register | Deploy |
@@ -28,16 +28,17 @@ It is deployed as two component sets, each rolled out in order:
   for the Go one, Go 1.21 or newer.
 - The control plane publishes DNS for its clusters; see
   [Installation: DNS](../../docs/installation.md#dns). For a local trial, you can skip
-  public DNS and use the [private ingress IP example](#4-ask-it-something).
+  public DNS and call the model server through a
+  [port-forward](#4-ask-it-something).
 - The infra-plane cluster supports LoadBalancer Services, as managed Kubernetes on any
-  cloud does, and its ingress load balancer is reachable from the internet on ports 80 and
-  443, so that Let's Encrypt can issue the model server's certificate. A kind or
+  cloud does, and the shared Gateway's load balancer is reachable from the internet on
+  ports 80 and 443, so that Let's Encrypt can issue the model server's certificate. A kind or
   bare-metal cluster has no LoadBalancer implementation of its own: run
   [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) on kind,
-  or [MetalLB](https://metallb.io/). Without one, the ingress-nginx Service never gets an
+  or [MetalLB](https://metallb.io/). Without one, the Gateway's Service never gets an
   address and the dependencies never finish.
 - The infra-plane cluster serves the resource metrics API, which the autoscalers of
-  istiod and ingress-nginx read: `kubectl --context "$IP" top nodes` prints usage. GKE and
+  istiod and the shared Gateway read: `kubectl --context "$IP" top nodes` prints usage. GKE and
   AKS serve it; on EKS, kubeadm or kind, install metrics-server in step 2.
 - On GKE, the `istio` component needs `istio-cni.cni.cniBinDir: /home/kubernetes/bin`.
   GKE's default Container-Optimized OS nodes mount the standard `/opt/cni/bin` read-only,
@@ -126,7 +127,7 @@ kubectl --context "$CP" -n team-a get cclcomponentset metrics-server -w   # Ctrl
 ## 3. Deploy the model
 
 **Python** and **Go** deploy both sets, wait for each to roll out, and print a request to
-try:
+try, with the bearer token they generate for the model server:
 
 ```bash
 python ../../python/examples/deploy.py --context "$CP" --namespace team-a --infra-plane edge-1
@@ -135,7 +136,7 @@ go run ./go/deploy -context "$CP" -namespace team-a -infra-plane edge-1
 ```
 
 **Helm:** install the dependencies, wait until their `PROGRESS` is `RolloutComplete`, then
-install the model server with the cluster's domain:
+install the model server with the cluster's domain and a bearer token:
 
 ```bash
 helm --kube-context "$CP" install dependencies helm/componentset -n team-a \
@@ -143,33 +144,41 @@ helm --kube-context "$CP" install dependencies helm/componentset -n team-a \
 kubectl --context "$CP" -n team-a get cclcomponentset dependencies -w   # Ctrl-C at RolloutComplete
 
 DOMAIN=$(kubectl --context "$CP" -n team-a get cclinfraplane edge-1 -o jsonpath='{.status.domain}')
+TOKEN=$(openssl rand -hex 32)
 helm --kube-context "$CP" install qwen helm/componentset -n team-a \
-  -f helm/qwen-values.yaml --set infraPlane=edge-1 --set domain="$DOMAIN"
+  -f helm/qwen-values.yaml --set infraPlane=edge-1 --set domain="$DOMAIN" \
+  --set endpointBearerToken="$TOKEN"
 kubectl --context "$CP" -n team-a get cclcomponentset qwen -w   # Ctrl-C at RolloutComplete
 ```
 
-cert-manager requests the model server's certificate after the set has rolled out.
-`kubectl --context "$IP" -n qwen get certificate` shows `READY True` once HTTPS works.
+The set finishes only once cert-manager has issued the model server's certificate, since
+the Gateway serves the host over HTTPS only with it.
+`kubectl --context "$IP" -n qwen get certificate` shows whether it is `READY`.
 
 ## 4. Ask it something
 
-The model is served at `https://qwen.nginx.<domain>`, with an OpenAI-compatible API:
+The model is served at `https://qwen.gateway.<domain>`, with an OpenAI-compatible API.
+The Gateway rejects a request without the model server's bearer token, which the
+`qwen-bearer-token` Secret on the cluster holds:
 
 ```bash
 DOMAIN=$(kubectl --context "$CP" -n team-a get cclinfraplane edge-1 -o jsonpath='{.status.domain}')
-curl "https://qwen.nginx.$DOMAIN/v1/chat/completions" -H 'Content-Type: application/json' \
+TOKEN=$(kubectl --context "$IP" -n qwen get secret qwen-bearer-token -o jsonpath='{.data.token}' | base64 -d)
+curl "https://qwen.gateway.$DOMAIN/v1/chat/completions" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
   -d '{"messages": [{"role": "user", "content": "What is Kubernetes, in one sentence?"}]}'
 ```
 
-Without published DNS, as on a local cluster, the certificate cannot be issued. Call the
-model through the ingress load balancer's address instead, accepting the ingress's
-default certificate:
+Without published DNS, as on a local cluster, the certificate cannot be issued, so the
+Gateway serves no HTTPS listener for the host and the `qwen` set never reaches
+`RolloutComplete`. Stop waiting once the model server's Pod is ready
+(`kubectl --context "$IP" -n qwen get pods`): press Ctrl-C, as the Python and Go programs
+give up only after 30 minutes. Then call the model server's Service directly, which skips
+the Gateway and so needs no token:
 
 ```bash
-INGRESS=$(kubectl --context "$IP" -n ingress-nginx get svc \
-  -l ccluster.nvidia.com/loadbalancer=nginx -o jsonpath='{.items[0].status.loadBalancer.ingress[0].ip}')
-curl -k "https://qwen.nginx.$DOMAIN/v1/chat/completions" --resolve "qwen.nginx.$DOMAIN:443:$INGRESS" \
-  -H 'Content-Type: application/json' \
+kubectl --context "$IP" -n qwen port-forward svc/qwen 8080:8080 &
+curl "http://localhost:8080/v1/chat/completions" -H 'Content-Type: application/json' \
   -d '{"messages": [{"role": "user", "content": "What is Kubernetes, in one sentence?"}]}'
 ```
 
@@ -184,6 +193,9 @@ kubectl --context "$CP" -n team-a get cclcomponentset
 kubectl --context "$CP" -n team-a get applications
 kubectl --context "$CP" -n team-a get application dependencies-istio -o jsonpath='{.status.conditions}'
 ```
+
+The `qwen` set also waits for the model server's certificate;
+`kubectl --context "$IP" -n qwen describe certificate qwen-tls` says why it is not issued.
 
 ## Clean up
 

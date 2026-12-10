@@ -11,18 +11,20 @@ deployed in two component sets, each rolled out in order:
 2. "qwen": the model server.
 
 Prerequisites: the cluster is registered, with register.py or `ccluster register`; the
-control plane publishes DNS for it; its ingress load balancer is reachable from the
-internet, for the Let's Encrypt certificate; it serves the resource metrics API, which
-the autoscalers of istiod and ingress-nginx read; and `pip install ccluster-py`. Then,
+control plane publishes DNS for it; its shared Gateway's load balancer is reachable from
+the internet, for the Let's Encrypt certificate; it serves the resource metrics API, which
+the autoscalers of istiod and the shared Gateway read; and `pip install ccluster-py`. Then,
 with the control plane's kubeconfig context:
 
     python deploy.py --context <control-plane context> --namespace team-a --infra-plane edge-1
 
-Rollout takes several minutes. When it finishes, the script prints a request to try.
+Rollout takes several minutes. When it finishes, the script prints a request to try, with
+the bearer token it generated for the model server.
 Add --delete to remove the model server, then the dependencies.
 """
 
 import argparse
+import secrets
 import time
 
 from kubernetes.config import new_client_from_config
@@ -33,7 +35,8 @@ from ccluster.catalogs.cluster_base import (
     argo_rollouts,
     cert_manager,
     final_stack,
-    ingress_nginx,
+    gateway_api,
+    gateway_istio,
     istio,
     keda,
     kube_prometheus_stack,
@@ -82,32 +85,43 @@ def wait_deleted(client: CCLClient, name: str) -> None:
 
 
 def deploy(client: CCLClient, plane: str) -> None:
+    # cert-manager with Gateway API support: final-stack's acme-ca issues the model server's
+    # certificate through the shared Gateway.
+    gateway_support = cert_manager.Values(
+        cert_manager=cert_manager.ChartValues(
+            config=cert_manager.ControllerConfig(gateway_api=cert_manager.Toggle(enabled=True))
+        )
+    )
     # The dependencies, in the order and namespaces the catalog expects: Prometheus's CRDs
-    # and server, Istio's traffic rules, cert-manager and the Let's Encrypt issuer in
-    # final-stack for TLS, the ingress controller, KEDA for autoscaling and Argo Rollouts
-    # to run the pods.
+    # and server, the Gateway API CRDs, Istio's traffic rules and the shared Gateway it
+    # serves, cert-manager and the Let's Encrypt issuer in final-stack for TLS, KEDA for
+    # autoscaling and Argo Rollouts to run the pods.
     client.apply_component_set(
         name=DEPENDENCIES,
         components=[
-            catalogs.component(name, plane, chart, namespace)
-            for name, chart, namespace in [
-                ("kube-prometheus-stack", kube_prometheus_stack.CHART, "prometheus"),
+            catalogs.component(name, plane, chart, namespace, values)
+            for name, chart, namespace, values in [
+                ("kube-prometheus-stack", kube_prometheus_stack.CHART, "prometheus", None),
+                ("gateway-api", gateway_api.CHART, "gateway-system", None),
                 # On GKE, give istio the values istio.Values(istio_cni=istio.IstioCNI(
                 #     cni=istio.CNI(cni_bin_dir="/home/kubernetes/bin"))).
-                ("istio", istio.CHART, "istio-system"),
-                ("cert-manager", cert_manager.CHART, "cert-manager"),
-                ("ingress-nginx", ingress_nginx.CHART, "ingress-nginx"),
-                ("final-stack", final_stack.CHART, "final-stack"),
-                ("keda", keda.CHART, "keda"),
-                ("argo-rollouts", argo_rollouts.CHART, "argo-rollouts"),
+                ("istio", istio.CHART, "istio-system", None),
+                ("gateway-istio", gateway_istio.CHART, "gateway-system", None),
+                ("cert-manager", cert_manager.CHART, "cert-manager", gateway_support),
+                ("final-stack", final_stack.CHART, "final-stack", None),
+                ("keda", keda.CHART, "keda", None),
+                ("argo-rollouts", argo_rollouts.CHART, "argo-rollouts", None),
             ]
         ],
     )
     wait_finished(client, DEPENDENCIES)
 
     # The cluster's domain, <plane>.<namespace>.<base domain>; the model is served at
-    # qwen.nginx.<domain>.
+    # qwen.gateway.<domain>.
     domain = client.get_infraplane(name=plane).status.domain
+    # The Gateway's authorization service rejects every request to the host without this
+    # token. Each run sets a new one.
+    token = secrets.token_urlsafe(32)
     size = inference.Resources(cpu="2", memory="2Gi")
     client.apply_component_set(
         name=SERVICE,
@@ -130,6 +144,7 @@ def deploy(client: CCLClient, plane: str) -> None:
                     container_port=8080,
                     healthcheck="/health",
                     domain=domain,
+                    endpoint_bearer_token=token,
                     resources=inference.ResourceRequirements(limits=size, requests=size),
                     # The default scheduler: this example installs no kai-scheduler.
                     scheduler_name="",
@@ -139,10 +154,11 @@ def deploy(client: CCLClient, plane: str) -> None:
     )
     wait_finished(client, SERVICE)
 
-    print(f"\n{SERVICE} is running at https://{SERVICE}.nginx.{domain}. Try:\n")
+    print(f"\n{SERVICE} is running at https://{SERVICE}.gateway.{domain}. Try:\n")
     print(
-        f"  curl https://{SERVICE}.nginx.{domain}/v1/chat/completions"
-        " -H 'Content-Type: application/json' \\\n"
+        f"  curl https://{SERVICE}.gateway.{domain}/v1/chat/completions"
+        f" -H 'Authorization: Bearer {token}' \\\n"
+        "    -H 'Content-Type: application/json' \\\n"
         "    -d '{\"messages\": [{\"role\": \"user\","
         " \"content\": \"What is Kubernetes, in one sentence?\"}]}'"
     )

@@ -13,6 +13,10 @@ infraPlane: ""
 # rendered as a template, so they can use it as '{{ .Values.domain }}'. The registered
 # cluster shows it: kubectl get cclinfraplane <name> -n <namespace> -o jsonpath='{.status.domain}'
 domain: ""
+# The bearer token for components whose values need one, such as an inference
+# deployment's endpointBearerToken, used as '{{ .Values.endpointBearerToken }}'. Generate
+# one with: openssl rand -hex 32
+endpointBearerToken: ""
 # The components, rolled out in this order. Each has:
 #   name:       unique within the set
 #   chart:      the chart's path in the catalog repository, such as

@@ -3,14 +3,18 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 */ -}}
 ---
-# acme-ca is the issuer the deployment charts' Ingresses
-# (catalogs/deployments/inference_deployment and dynamo_deployment) request.
+# acme-ca is the issuer the deployment charts' Certificates
+# (catalogs/deployments/inference_deployment and dynamo_deployment) request, and the one
+# the Ingresses of platform charts on this cluster name in their
+# cert-manager.io/cluster-issuer annotation.
 #
 # The name is shared with platform-managed clusters, where acme-ca is a DNS-01 issuer
-# for a different CA. Here it is Let's Encrypt over HTTP-01 through the nginx ingress
-# class: issuance needs a publicly resolvable domain and port 80 on the ingress
-# LoadBalancer reachable from the internet. Each failed validation counts against
-# Let's Encrypt's limit of 5 per host per hour.
+# for a different CA. Here it is Let's Encrypt over HTTP-01, answered where the host's DNS
+# record leads. DESIGN.md §3, "DNS: a wildcard record per LoadBalancer", says which
+# Certificates solve through the shared Gateway and which through nginx. A solver with a
+# selector beats one without, so the nginx solver takes every other Certificate; it goes
+# when ingress_nginx does. Each failed validation counts against Let's Encrypt's limit of
+# 5 per host per hour.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -22,6 +26,17 @@ spec:
     privateKeySecretRef:
       name: acme-ca-account-key
     solvers:
+      - selector:
+          matchLabels:
+            ccluster.nvidia.com/acme-solver: gateway
+        http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: Gateway
+                name: ccl-gateway
+                namespace: gateway-system
+                sectionName: http
       - http01:
           ingress:
             ingressClassName: nginx

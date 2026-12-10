@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # The infra-plane dependencies the model server needs, in the order and namespaces the
-# catalog expects: Prometheus's CRDs and server, Istio's traffic rules, cert-manager and
-# the Let's Encrypt issuer in final-stack for TLS, the ingress controller, KEDA for
-# autoscaling and Argo Rollouts to run the pods.
+# catalog expects: Prometheus's CRDs and server, the Gateway API CRDs, Istio's traffic
+# rules and the shared Gateway it serves, cert-manager and the Let's Encrypt issuer in
+# final-stack for TLS, KEDA for autoscaling and Argo Rollouts to run the pods.
 #
 #   helm install dependencies ./componentset -n team-a -f dependencies-values.yaml \
 #     --set infraPlane=edge-1
@@ -11,6 +11,9 @@ components:
   - name: kube-prometheus-stack
     chart: catalogs/cluster_base/kube_prometheus_stack
     namespace: prometheus
+  - name: gateway-api
+    chart: catalogs/cluster_base/gateway_api
+    namespace: gateway-system
   - name: istio
     chart: catalogs/cluster_base/istio
     namespace: istio-system
@@ -20,12 +23,19 @@ components:
     #   istio-cni:
     #     cni:
     #       cniBinDir: /home/kubernetes/bin
+  - name: gateway-istio
+    chart: catalogs/cluster_base/gateway_istio
+    namespace: gateway-system
   - name: cert-manager
     chart: catalogs/cluster_base/cert_manager
     namespace: cert-manager
-  - name: ingress-nginx
-    chart: catalogs/cluster_base/ingress_nginx
-    namespace: ingress-nginx
+    # Gateway API support on: final-stack's acme-ca issues the model server's certificate
+    # through the shared Gateway.
+    values:
+      cert-manager:
+        config:
+          gatewayAPI:
+            enabled: true
   - name: final-stack
     chart: catalogs/cluster_base/final_stack
     namespace: final-stack
