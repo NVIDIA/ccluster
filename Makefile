@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Image URLs to use for all building/pushing image targets. The two operators and the
-# compute-ssh launcher ship as separate images, built from the same Dockerfile via
-# --build-arg PKG, the Go package path.
+# Image URLs to use for all building/pushing image targets. The two operators, the
+# compute-ssh launcher and the bearer-authz service ship as separate images, built from the
+# same Dockerfile via --build-arg PKG, the Go package path.
 #
 # Every image is tagged with the commit it was built from, and on main also with
 # DEV_VERSION - there is no :dev or :latest.
@@ -39,6 +39,7 @@ REGISTRY  ?= ghcr.io/nvidia
 IMG_CP    ?= $(REGISTRY)/ccluster-cp-operator:$(IMG_TAG)
 IMG_IP    ?= $(REGISTRY)/ccluster-ip-operator:$(IMG_TAG)
 IMG_COMPUTE_SSH ?= $(REGISTRY)/ccluster-compute-ssh:$(IMG_TAG)
+IMG_BEARER_AUTHZ ?= $(REGISTRY)/ccluster-bearer-authz:$(IMG_TAG)
 # Platforms docker-buildx-* builds for. Only what is actually run and tested.
 PLATFORMS ?= linux/amd64,linux/arm64
 # Extra flags for docker-buildx-*; CI passes layer-cache flags (--cache-from/--cache-to).
@@ -315,6 +316,13 @@ COMPUTE_SSH_PKG := ./catalogs/deployments/compute_deployment/compute-ssh
 docker-build-compute-ssh: ## Build the compute-ssh launcher image.
 	$(CONTAINER_TOOL) build $(IMAGE_BUILD_ARGS) --build-arg PKG=$(COMPUTE_SSH_PKG) --target compute-ssh -t ${IMG_COMPUTE_SSH} .
 
+# Like the launcher, the bearer-authz service is not part of docker-build: gateway_istio
+# pulls it from IMG_BEARER_AUTHZ's registry, and its source sits beside that chart.
+BEARER_AUTHZ_PKG := ./catalogs/cluster_base/gateway_istio/bearer-authz
+.PHONY: docker-build-bearer-authz
+docker-build-bearer-authz: ## Build the bearer-authz image.
+	$(CONTAINER_TOOL) build $(IMAGE_BUILD_ARGS) --build-arg PKG=$(BEARER_AUTHZ_PKG) --target bearer-authz -t ${IMG_BEARER_AUTHZ} .
+
 # A locally built image is invisible to a Kind cluster until it is loaded onto the
 # node - that, not a bad tag, is the usual cause of ErrImagePull on a `:dev` image.
 # Loading does not restart anything: the Deployment spec is unchanged, so finish with
@@ -353,7 +361,7 @@ docker-push-ip: ## Push the ccluster-ip-operator docker image.
 # locally, docker/setup-buildx-action in CI. The Dockerfile already carries
 # --platform=$BUILDPLATFORM on its build stage, so no rewritten copy is needed.
 .PHONY: docker-buildx
-docker-buildx: docker-buildx-cp docker-buildx-ip docker-buildx-compute-ssh ## Build and push all images for PLATFORMS.
+docker-buildx: docker-buildx-cp docker-buildx-ip docker-buildx-compute-ssh docker-buildx-bearer-authz ## Build and push all images for PLATFORMS.
 
 .PHONY: docker-buildx-cp
 docker-buildx-cp: ## Build and push the multi-platform ccluster-cp-operator image.
@@ -367,11 +375,15 @@ docker-buildx-ip: ## Build and push the multi-platform ccluster-ip-operator imag
 docker-buildx-compute-ssh: ## Build and push the multi-platform compute-ssh launcher image.
 	$(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) $(IMAGE_BUILD_ARGS) --build-arg PKG=$(COMPUTE_SSH_PKG) --target compute-ssh -t ${IMG_COMPUTE_SSH} $(BUILDX_ARGS) .
 
+.PHONY: docker-buildx-bearer-authz
+docker-buildx-bearer-authz: ## Build and push the multi-platform bearer-authz image.
+	$(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) $(IMAGE_BUILD_ARGS) --build-arg PKG=$(BEARER_AUTHZ_PKG) --target bearer-authz -t ${IMG_BEARER_AUTHZ} $(BUILDX_ARGS) .
+
 # Releasing an image is a retag, not a rebuild. `imagetools create` copies the manifest
 # list already in the registry under a second tag, server-side: nothing is pulled, and the
 # :X.Y.Z image is by construction the :<sha> image that CI built for the tagged commit.
 .PHONY: docker-retag
-docker-retag: docker-retag-cp docker-retag-ip docker-retag-compute-ssh ## Retag all :<sha> images in the registry as :$(VERSION).
+docker-retag: docker-retag-cp docker-retag-ip docker-retag-compute-ssh docker-retag-bearer-authz ## Retag all :<sha> images in the registry as :$(VERSION).
 
 .PHONY: docker-retag-cp
 docker-retag-cp: require-version ## Retag the pushed ccluster-cp-operator:<sha> image as :$(VERSION).
@@ -384,6 +396,10 @@ docker-retag-ip: require-version ## Retag the pushed ccluster-ip-operator:<sha> 
 .PHONY: docker-retag-compute-ssh
 docker-retag-compute-ssh: require-version ## Retag the pushed ccluster-compute-ssh:<sha> image as :$(VERSION).
 	$(CONTAINER_TOOL) buildx imagetools create -t $(REGISTRY)/ccluster-compute-ssh:$(VERSION) ${IMG_COMPUTE_SSH}
+
+.PHONY: docker-retag-bearer-authz
+docker-retag-bearer-authz: require-version ## Retag the pushed ccluster-bearer-authz:<sha> image as :$(VERSION).
+	$(CONTAINER_TOOL) buildx imagetools create -t $(REGISTRY)/ccluster-bearer-authz:$(VERSION) ${IMG_BEARER_AUTHZ}
 
 # A main-branch build also tags its images with the version of its charts and ccluster-py.
 .PHONY: docker-tag-dev
