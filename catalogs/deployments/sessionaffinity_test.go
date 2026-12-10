@@ -13,12 +13,14 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+// TestInferenceSessionAffinityOnlyChangesDestinationRulePolicy checks that toggling
+// affinity only changes routing. A pod template change would trigger Argo Rollouts
+// to replace the existing pods.
 func TestInferenceSessionAffinityOnlyChangesDestinationRulePolicy(t *testing.T) {
-	const chart = "inference_deployment"
 	helm := helmBinary(t)
-	defaults := filepath.Join(chart, "ci", "default-values.yaml")
-	disabled := renderChart(t, helm, chart, defaults, writeValues(t, "sessionAffinity: false\n"))
-	enabled := renderChart(t, helm, chart, defaults, writeValues(t, "sessionAffinity: true\n"))
+	defaults := filepath.Join(inferenceChart, "ci", "default-values.yaml")
+	disabled := renderChart(t, helm, inferenceChart, defaults, writeValues(t, "sessionAffinity: false\n"))
+	enabled := renderChart(t, helm, inferenceChart, defaults, writeValues(t, "sessionAffinity: true\n"))
 
 	destinationRule := func(objects []map[string]any) map[string]any {
 		t.Helper()
@@ -36,11 +38,15 @@ func TestInferenceSessionAffinityOnlyChangesDestinationRulePolicy(t *testing.T) 
 		t.Fatalf("disabled affinity must omit trafficPolicy: found=%t, err=%v", found, err)
 	}
 	rule := destinationRule(enabled)
-	header, found, err := unstructured.NestedString(
-		rule, "spec", "trafficPolicy", "loadBalancer", "consistentHash", "httpHeaderName",
-	)
-	if err != nil || !found || header != "X-Session-Id" {
-		t.Fatalf("enabled affinity must hash X-Session-Id: header=%q, found=%t, err=%v", header, found, err)
+	wantPolicy := map[string]any{
+		"loadBalancer": map[string]any{
+			"localityLbSetting": map[string]any{"enabled": false},
+			"consistentHash":    map[string]any{"httpHeaderName": "X-Session-Id"},
+		},
+	}
+	policy, found, err := unstructured.NestedFieldNoCopy(rule, "spec", "trafficPolicy")
+	if err != nil || !found || !reflect.DeepEqual(policy, wantPolicy) {
+		t.Fatalf("enabled affinity trafficPolicy = %v, want %v (found=%t, err=%v)", policy, wantPolicy, found, err)
 	}
 	unstructured.RemoveNestedField(rule, "spec", "trafficPolicy")
 	if len(disabled) != len(enabled) {
@@ -48,7 +54,8 @@ func TestInferenceSessionAffinityOnlyChangesDestinationRulePolicy(t *testing.T) 
 	}
 	for i, before := range disabled {
 		if !reflect.DeepEqual(before, enabled[i]) {
-			t.Errorf("affinity changed %v %v outside the DestinationRule trafficPolicy", before["kind"], before["metadata"])
+			t.Errorf("affinity changed %v outside the DestinationRule trafficPolicy\ndisabled: %v\nenabled:  %v",
+				before["kind"], before, enabled[i])
 		}
 	}
 }
