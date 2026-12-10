@@ -75,7 +75,7 @@ func Get() *Registry {
 	r.Register(istio.Chart, catalogs.DefaultHealth)
 	r.Register(kaischeduler.Chart, catalogs.DefaultHealth)
 	r.Register(keda.Chart, catalogs.DefaultHealth)
-	r.Register(kubeprometheusstack.Chart, catalogs.DefaultHealth)
+	r.Register(kubeprometheusstack.Chart, kubeprometheusstack.Health)
 	r.Register(longhorn.Chart, catalogs.DefaultHealth)
 	r.Register(metricsserver.Chart, catalogs.DefaultHealth)
 	r.Register(networkoperator.Chart, catalogs.DefaultHealth)
