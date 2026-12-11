@@ -195,6 +195,58 @@ When adding or changing a component:
   operator-chart ignore files.
 - Run `make python-generate` after changing values types or their doc comments.
 
+### Pausing inference and Dynamo deployments
+
+Set `deploymentPaused: true` in an `inference_deployment` or `dynamo_deployment`
+component's values to stop its serving replicas while keeping its Application,
+Gateway route, Services, Secrets and configuration. Set it back to `false` to resume
+the configured replica counts. In Go the field is `DeploymentPaused`; in Python
+it is `deployment_paused`. Inference's `rolloutPaused` only pauses rollout
+progression and does not stop replicas.
+
+KEDA's `autoscaling.keda.sh/paused-replicas: "0"` suspends autoscaling and scales
+the inference Rollout or aggregated Dynamo worker to zero, including fixed replica
+configurations. Dynamo's frontend and static disaggregated pools render zero
+replicas directly. The configured HPA bounds and static pool sizes are retained
+for resume; Dynamo still requires `hpa.minReplicas >= 1` for active deployments.
+
+The route, host, certificate and bearer token Secret stay. With its replicas at zero the
+Service has no endpoints, so the Gateway answers as for any Service scaled to zero: HTTP
+503 with Envoy's `no healthy upstream` body, or for a gRPC Service a trailers-only
+UNAVAILABLE (14). The body is not customised. bearer-authz checks the token before
+routing, so a request without it is still denied first.
+
+The Gateway reports requests made while paused under the deployment's own Service, which
+`edge.activationQuery` counts. After resume, a deployment with `hpa.minReplicas` of zero
+can therefore wake on a request sent in the five minutes before.
+
+The HTTPRoute advertises support with `platform.centml.ai/deployment-pause-version: "1"`.
+The Platform API probes a rendered chart for this annotation
+(`application_supports_deployment_pause` in its `deployments/utils.py`) and falls back
+to delete-based pause without it, so keep it unconditional.
+
+Pausing takes effect asynchronously, through Argo CD and then KEDA or the Dynamo
+operator:
+
+- Setting `deploymentPaused` does not confirm that pods have stopped. A blocked sync can
+  leave serving pods running, so check the Application's sync status and the live pods
+  before assuming GPU capacity is free.
+- While replicas are still scaling down, the component reports what it observes
+  (`Progressing`), not the pause request.
+- Once the replicas are gone, the component reports `Healthy`, so it does not hold back
+  the components after it in the same set. Argo Rollouts reports `Healthy` for a Rollout
+  at zero replicas, and Dynamo operator 1.5.1 treats zero desired replicas as ready, in
+  both its Deployment and Grove paths. Check both again when bumping either.
+- Resuming needs working KEDA triggers. If the Prometheus query fails, a KEDA-managed
+  workload can stay at zero even when its configured minimum is positive.
+
+Tested with KEDA 2.19.0 and Dynamo operator 1.5.1: the operator accepts the
+`DynamoGraphDeploymentScalingAdapter` at zero and holds it there, and the graph reports
+ready. Apply the chart with server-side apply, as the Applications do. A client-side
+`kubectl apply` of a `dynamo_deployment` is rejected by the operator's webhook with
+`replicas: Forbidden: cannot be modified directly when scaling adapter is enabled`,
+paused or not, because it sends the `components` list without the worker's replicas.
+
 ### Images built beside a chart
 
 When a catalog chart runs a binary built in this repository, the binary's source lives

@@ -62,6 +62,12 @@ kind: HTTPRoute
 metadata:
   name: {{ .Values.name | quote }}
   namespace: {{ .Release.Namespace }}
+  annotations:
+    # Tells the Platform API that this chart can pause by scaling to zero. When paused, the
+    # route stays and answers 503 (UNAVAILABLE for gRPC), because its Service has no
+    # endpoints. Without this annotation the Platform API pauses by deleting instead.
+    # Keep it unconditional, so the Platform API can see it on a running deployment.
+    platform.centml.ai/deployment-pause-version: "1"
 spec:
   parentRefs:
     - group: gateway.networking.k8s.io

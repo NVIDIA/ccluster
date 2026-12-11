@@ -15,6 +15,11 @@ kind: ScaledObject
 metadata:
   name: "{{ .Values.name }}-scaledobject"
   namespace: {{ .Release.Namespace }}
+  {{- if .Values.deploymentPaused }}
+  annotations:
+    # Scale to zero and suspend autoscaling; resume removes the annotation.
+    autoscaling.keda.sh/paused-replicas: "0"
+  {{- end }}
   labels:
     app: {{ .Values.name | quote }}
 spec:

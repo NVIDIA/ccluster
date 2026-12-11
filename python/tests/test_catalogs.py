@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from ccluster import catalogs
 from ccluster.catalogs import namespace_base
 from ccluster.catalogs.cluster_base import gpu_operator, ingress_nginx
-from ccluster.catalogs.deployments import inference_deployment
+from ccluster.catalogs.deployments import dynamo_deployment, inference_deployment
 from ccluster.catalogs.resources import kai_gpu_queues
 
 REPO = Path(__file__).resolve().parents[2]
@@ -51,6 +51,28 @@ def test_wire_names_are_aliases():
         {"gpu-operator": {"toolkit": {"enabled": True}}}
     )
     assert values.gpu_operator.toolkit.enabled is True
+
+
+@pytest.mark.parametrize("pkg", [inference_deployment, dynamo_deployment])
+@pytest.mark.parametrize("paused", [None, False, True])
+def test_deployment_pause_serialization(pkg, paused):
+    raw = {
+        "name": "test", "deploymentId": "dep-1", "imageUrl": "test:1",
+        "domain": "example.com", "containerPort": 8000, "endpointBearerToken": "token",
+        "resources": {
+            "limits": {"cpu": "1", "memory": "1Gi"},
+            "requests": {"cpu": "1", "memory": "1Gi"},
+        },
+        "model": "test/model",
+    }
+    values = pkg.Values.model_validate(raw)
+    values.deployment_paused = paused
+    wire = catalogs.entry(pkg.CHART, "test", values)["values"]
+    if paused is None:
+        assert "deploymentPaused" not in wire
+    else:
+        assert wire["deploymentPaused"] is paused
+    assert "deployment_paused" not in wire
 
 
 def test_unmodelled_values_pass_through():

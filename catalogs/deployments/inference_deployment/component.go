@@ -32,6 +32,12 @@ type Values struct {
 	// HTTPRoute and readiness probe target. Required; it may not be an Istio port.
 	ContainerPort int32 `json:"containerPort"`
 
+	// DeploymentPaused scales serving replicas to zero and keeps the endpoint and
+	// configuration. The Gateway answers requests with HTTP 503, or UNAVAILABLE for
+	// gRPC, after checking the bearer token. Scaling is asynchronous; false resumes
+	// the configured replica counts. The chart ships false.
+	DeploymentPaused *bool `json:"deploymentPaused,omitempty"`
+
 	// HPA bounds the KEDA ScaledObject. The chart ships one fixed replica.
 	HPA *deployments.HPA `json:"hpa,omitempty"`
 
@@ -60,7 +66,8 @@ type Values struct {
 	// config ConfigMap, so bumping it rolls the pods. The chart ships 1.
 	RevisionNumber *int64 `json:"revisionNumber,omitempty"`
 
-	// RolloutPaused pauses the Rollout. The chart ships false.
+	// RolloutPaused pauses rollout progression without scaling replicas to zero.
+	// Use DeploymentPaused to stop serving replicas. The chart ships false.
 	RolloutPaused *bool `json:"rolloutPaused,omitempty"`
 
 	// BackendProtocol is the protocol the container speaks, declared on the Service so
