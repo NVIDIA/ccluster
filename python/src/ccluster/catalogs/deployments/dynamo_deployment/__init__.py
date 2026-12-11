@@ -456,6 +456,13 @@ class Values(BaseModel):
     worker, never through a shell. The chart owns --runner (and, aggregated,
     --tensor-parallel-size), so a --runner option here is rejected.
     """
+    deployment_paused: Annotated[bool | None, Field(alias="deploymentPaused")] = None
+    """
+    DeploymentPaused scales serving replicas to zero and keeps the endpoint and
+    configuration. The Gateway answers requests with HTTP 503, or UNAVAILABLE for
+    gRPC, after checking the bearer token. Scaling is asynchronous; false resumes
+    the configured replica counts. The chart ships false.
+    """
     hpa: HPA | None = None
     """
     HPA bounds the KEDA ScaledObject on the aggregated worker pool; disaggregated

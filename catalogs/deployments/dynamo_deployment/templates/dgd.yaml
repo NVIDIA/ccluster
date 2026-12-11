@@ -35,7 +35,7 @@ spec:
   components:
     - name: Frontend
       type: frontend
-      replicas: 1
+      replicas: {{ if .Values.deploymentPaused }}0{{ else }}1{{ end }}
       podTemplate:
         {{- /* dynamo.setPodMetadata opts the Frontend out of the user namespace's Istio
                sidecar injection. The streaming response path (Worker → Frontend) is raw

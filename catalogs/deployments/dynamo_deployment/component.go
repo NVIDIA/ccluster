@@ -115,6 +115,12 @@ type Values struct {
 	// --tensor-parallel-size), so a --runner option here is rejected.
 	ExtraArgv []string `json:"extraArgv,omitempty"`
 
+	// DeploymentPaused scales serving replicas to zero and keeps the endpoint and
+	// configuration. The Gateway answers requests with HTTP 503, or UNAVAILABLE for
+	// gRPC, after checking the bearer token. Scaling is asynchronous; false resumes
+	// the configured replica counts. The chart ships false.
+	DeploymentPaused *bool `json:"deploymentPaused,omitempty"`
+
 	// HPA bounds the KEDA ScaledObject on the aggregated worker pool; disaggregated
 	// pools ignore it. hpa.minReplicas must be at least 1. The chart ships one fixed
 	// worker.

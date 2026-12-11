@@ -26,3 +26,26 @@ func TestHealthReportsHostnameConflict(t *testing.T) {
 			got.Status, got.Reason, v1alpha1.ComponentHealthDegraded, deployments.ReasonHostnameConflict)
 	}
 }
+
+// deploymentPaused scales the Rollout to zero. Argo CD reports a Rollout at zero replicas
+// Healthy (docs/development.md), so a paused deployment holds back no later component.
+// Recheck this when bumping Argo Rollouts.
+func TestHealthOfPausedDeployment(t *testing.T) {
+	for _, tc := range []struct {
+		name, argo string
+		want       v1alpha1.ComponentHealth
+	}{
+		{"Rollout at zero replicas", "Healthy", v1alpha1.ComponentHealthHealthy},
+		{"Rollout still scaling down", "Progressing", v1alpha1.ComponentHealthProgressing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Health(t.Context(), v1alpha1.ComponentEntry{Chart: Chart}, catalogs.Observation{
+				ApplicationHealth: tc.argo,
+				Reader:            &deploymentstest.Reader{},
+			})
+			if got.Status != tc.want {
+				t.Errorf("health = %q, want %q", got.Status, tc.want)
+			}
+		})
+	}
+}

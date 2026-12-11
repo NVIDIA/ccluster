@@ -89,6 +89,28 @@ func TestHealth(t *testing.T) {
 			wantHealth: v1alpha1.ComponentHealthHealthy,
 		},
 		{
+			// deploymentPaused renders every pool at zero replicas. The Dynamo operator then
+			// reports successful (docs/development.md), so a paused graph holds back no
+			// later component. Recheck this when bumping the operator.
+			name:      "a paused graph, with no Pods and the operator successful, is Healthy",
+			aggregate: healthy,
+			resources: catalogs.ObservedResources{graph},
+			reader: &deploymentstest.Reader{Objects: map[string]map[string]any{
+				graphKey: dgd(4, 4, "successful", "", ""),
+			}},
+			wantHealth: v1alpha1.ComponentHealthHealthy,
+		},
+		{
+			name:      "a graph that is still scaling down for a pause is Progressing",
+			aggregate: healthy,
+			resources: catalogs.ObservedResources{graph},
+			reader: &deploymentstest.Reader{Objects: map[string]map[string]any{
+				graphKey: dgd(4, 4, "pending", "pods_not_ready", "frontend: 1/0 ready"),
+			}},
+			wantHealth: v1alpha1.ComponentHealthProgressing,
+			wantReason: "PodsNotReady",
+		},
+		{
 			name:      "pending while Argo CD, which leaves the graph out, reports Healthy",
 			aggregate: healthy,
 			resources: catalogs.ObservedResources{graph},

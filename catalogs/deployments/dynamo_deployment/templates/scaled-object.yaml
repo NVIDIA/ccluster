@@ -15,9 +15,10 @@ instead scale the DGDSA scale subresource on Dynamo's native Frontend metrics,
 scraped into Prometheus by service-monitor.yaml.
 
 hpa.minReplicas >= 1 (Values.Validate enforces it): Dynamo does not support
-scale-to-zero — at zero the frontend deregisters the model and requests 404 with no
-signal to scale back up. The active-request trigger below is inert when min == max or
-averageValue is left at the 2^53 default.
+idle scale-to-zero — at zero the frontend deregisters the model and requests 404 with no
+signal to scale back up. Explicit deploymentPaused instead suspends KEDA at zero
+and resumes the configured bounds when cleared. The active-request trigger is inert
+when min == max or averageValue is left at the 2^53 default.
 */ -}}
 {{- $cooldown := .Values.hpa.cooldownPeriod | int64 -}}
 {{- /* Values.Validate keeps hpa.averageValue within 1-2^53, but callers that skip it
@@ -29,6 +30,11 @@ kind: ScaledObject
 metadata:
   name: "{{ .Values.name }}-scaledobject"
   namespace: {{ .Release.Namespace }}
+  {{- if .Values.deploymentPaused }}
+  annotations:
+    # Scale to zero and suspend autoscaling; resume removes the annotation.
+    autoscaling.keda.sh/paused-replicas: "0"
+  {{- end }}
   labels:
     app: {{ .Values.name | quote }}
     platform.centml.ai/deployment-id: "{{ .Values.deploymentId }}"

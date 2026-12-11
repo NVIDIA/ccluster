@@ -1298,7 +1298,8 @@ runs one worker (§3).
   and the chart's external-dns once the records are withdrawn, removes them.
 - **More health functions.** Every chart but `job_deployment`, `dynamo_deployment` and
   `compute_deployment` is judged by `catalogs.DefaultHealth` (§7). Not judged yet: an Argo
-  Rollouts canary's phase, image pulls in progress, scale to zero, and a PVC of a
+  Rollouts canary's phase, image pulls in progress, scale to zero (a deployment paused with
+  `deploymentPaused` reports `Healthy`; see `docs/development.md`), and a PVC of a
   `WaitForFirstConsumer` class, which stays `Progressing` until a workload mounts it and
   would hold anything after it in the same set. No health is aggregated across components.
 - **Test coverage.** `internal/controller/cp` has substantial envtest suites, but they invoke
