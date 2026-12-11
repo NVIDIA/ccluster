@@ -86,3 +86,30 @@ jobs:
             exit 1
           fi
           grep -E '^- .*external-dns[./]extraArgs' /tmp/dns-list.err
+
+      # A published cp chart pins the catalog it deploys through
+      # manager.envOverrides.CCLUSTER_CATALOG_REVISION, which make helm-package-cp stamps.
+      # envOverrides is a map, so an install that sets only the base domain keeps the
+      # stamp. Were the pin a manager.args entry, that install would replace the list and
+      # the operator would deploy the catalog from main; a --catalog-revision flag left in
+      # the args would also win over the stamp. VERSION stands in for a release, so the
+      # shallow clone is enough.
+      - name: Verify a packaged cp chart keeps its catalog revision
+        run: |
+          make helm-package-cp VERSION=0.0.0-ci.0
+          helm template ccluster-cp dist/charts/ccluster-cp-0.0.0-ci.0.tgz -n ccluster-cp-system \
+            --set manager.envOverrides.CCLUSTER_BASE_DOMAIN=planes.example.com > /tmp/cp-packaged.yaml
+          expect_env() {
+            got="$(awk -v name="$1" '$1 == "-" && $2 == "name:" && $3 == name { getline; print $2; exit }' /tmp/cp-packaged.yaml)"
+            if [ "${got}" != "\"$2\"" ]; then
+              echo "the packaged cp chart renders $1=${got:-<unset>}, want \"$2\"" >&2
+              exit 1
+            fi
+          }
+          expect_env CCLUSTER_CATALOG_REVISION v0.0.0-ci.0
+          expect_env CCLUSTER_BASE_DOMAIN planes.example.com
+          # Only a list item: the CRDs' descriptions mention the flag in prose.
+          if grep -qE -- '^[[:space:]]*- "?--catalog-revision' /tmp/cp-packaged.yaml; then
+            echo "the packaged cp chart passes --catalog-revision, which overrides CCLUSTER_CATALOG_REVISION" >&2
+            exit 1
+          fi
