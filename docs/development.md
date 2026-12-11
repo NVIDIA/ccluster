@@ -221,9 +221,10 @@ The Gateway reports requests made while paused under the deployment's own Servic
 can therefore wake on a request sent in the five minutes before.
 
 The HTTPRoute advertises support with `platform.centml.ai/deployment-pause-version: "1"`.
-The Platform API probes a rendered chart for this annotation
-(`application_supports_deployment_pause` in its `deployments/utils.py`) and falls back
-to delete-based pause without it, so keep it unconditional.
+The Platform API probes a rendered chart for this annotation and falls back to
+delete-based pause without it, so keep it unconditional. Its probe still looks only for
+an Ingress, so it does not see the annotation until the Platform API is updated to read
+it; that change is tracked in the Platform API.
 
 Pausing takes effect asynchronously, through Argo CD and then KEDA or the Dynamo
 operator:

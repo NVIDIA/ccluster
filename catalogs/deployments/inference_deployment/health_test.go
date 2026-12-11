@@ -27,10 +27,11 @@ func TestHealthReportsHostnameConflict(t *testing.T) {
 	}
 }
 
-// deploymentPaused scales the Rollout to zero. Argo CD reports a Rollout at zero replicas
-// Healthy (docs/development.md), so a paused deployment holds back no later component.
-// Recheck this when bumping Argo Rollouts.
-func TestHealthOfPausedDeployment(t *testing.T) {
+// deploymentPaused scales the Rollout to zero and the chart has no health function of its
+// own for it, so Health reports what Argo CD observes. Argo CD reports a Rollout at zero
+// replicas Healthy (docs/development.md), so a paused deployment holds back no later
+// component. Recheck this when bumping Argo Rollouts.
+func TestHealthFollowsArgoCDWhileScalingToZero(t *testing.T) {
 	for _, tc := range []struct {
 		name, argo string
 		want       v1alpha1.ComponentHealth

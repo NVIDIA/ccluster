@@ -7,11 +7,13 @@ package deployments
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
 )
 
 const pauseKEDAAnnotation = "autoscaling.keda.sh/paused-replicas"
@@ -147,5 +149,42 @@ func TestPauseCapabilityAnnotation(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A paused deployment is Healthy only because of how these charts' controllers treat zero
+// replicas (docs/development.md): Argo Rollouts reports a Rollout at zero Healthy, KEDA
+// honours paused-replicas and the Dynamo operator reports a zero-replica graph successful.
+// That was verified by hand at these versions. The test fails on a bump so that someone
+// repeats the check, then updates the version here and the versions in the docs.
+func TestPauseDependsOnVerifiedControllerVersions(t *testing.T) {
+	for _, dep := range []struct{ chart, name, verified string }{
+		{"argo_rollouts", "argo-rollouts", "2.37.7"},
+		{"keda", "keda", "2.19.0"},
+		{"dynamo_platform", "dynamo-platform", "1.5.1"},
+	} {
+		t.Run(dep.name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "cluster_base", dep.chart, "Chart.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var chart struct {
+				Dependencies []struct{ Name, Version string }
+			}
+			if err := yaml.Unmarshal(data, &chart); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range chart.Dependencies {
+				if d.Name == dep.name {
+					if d.Version != dep.verified {
+						t.Errorf("%s is %s, pause was verified at %s: pause a deployment on a cluster "+
+							"and confirm it reports Healthy at zero replicas (docs/development.md), "+
+							"then update this test", dep.name, d.Version, dep.verified)
+					}
+					return
+				}
+			}
+			t.Errorf("%s Chart.yaml has no %s dependency", dep.chart, dep.name)
+		})
 	}
 }
