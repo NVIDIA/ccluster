@@ -6,11 +6,17 @@ SPDX-License-Identifier: Apache-2.0
 package healthregistry
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	"github.com/NVIDIA/ccluster/catalogs"
+	kubeprometheusstack "github.com/NVIDIA/ccluster/catalogs/cluster_base/kube_prometheus_stack"
 	"github.com/NVIDIA/ccluster/catalogs/components"
 )
 
@@ -42,5 +48,35 @@ func TestHealthsAreValid(t *testing.T) {
 				t.Errorf("%s with aggregate %q: health %q is not one the CRD admits", chart, aggregate, got.Status)
 			}
 		}
+	}
+}
+
+// unreadable is a catalogs.ResourceReader that fails every read.
+type unreadable struct{}
+
+func (unreadable) Get(context.Context, catalogs.ResourceRef) (*unstructured.Unstructured, error) {
+	return nil, errors.New("unreadable")
+}
+
+func (unreadable) Events(context.Context, catalogs.ResourceRef) ([]corev1.Event, error) {
+	return nil, nil
+}
+
+// TestKubePrometheusStackJudgesItsAlertmanager: kube_prometheus_stack is registered with its
+// own Health, which reads the Alertmanager it renders, not with catalogs.DefaultHealth,
+// which never looks at one.
+func TestKubePrometheusStackJudgesItsAlertmanager(t *testing.T) {
+	healthFunc, ok := Get().Lookup(kubeprometheusstack.Chart)
+	if !ok {
+		t.Fatalf("%s is not registered", kubeprometheusstack.Chart)
+	}
+	alertmanager := catalogs.ObservedResource{ResourceRef: catalogs.ResourceRef{
+		Group: "monitoring.coreos.com", Version: "v1", Kind: "Alertmanager", Namespace: "prometheus", Name: "am"}}
+	got := healthFunc(t.Context(), cclusternvidiacomv1alpha1.ComponentEntry{Chart: kubeprometheusstack.Chart},
+		catalogs.Observation{
+			ApplicationHealth: "Healthy", Resources: catalogs.ObservedResources{alertmanager}, Reader: unreadable{},
+		})
+	if got.Reason != kubeprometheusstack.ReasonAlertmanagerUnreadable {
+		t.Errorf("health %+v: the registered function did not read the Alertmanager", got)
 	}
 }

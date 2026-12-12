@@ -1155,7 +1155,7 @@ and registers one per chart in `healthregistry.Get()`. `TestGet` holds it to
 - A Pod whose owner Argo CD reports `Healthy` does neither. A ReplicaSet keeps an evicted
   Pod until garbage collection, and Argo CD reports that Pod `Degraded`.
 
-Three charts have their own:
+Four charts have their own:
 - **`job_deployment`:** `Healthy` while a Pod runs, `Succeeded` or `Failed` once the Job
   finishes. A failed Pod the Job retries is not a failed job.
 - **`dynamo_deployment`:** also reads the DynamoGraphDeployment's `status.state` and
@@ -1171,6 +1171,13 @@ Three charts have their own:
   still runs the previous spec's Pods.
 - **`compute_deployment`:** names the wait for the SSH Service's load balancer address
   `LoadBalancerPending`.
+- **`kube_prometheus_stack`:** also reads each Alertmanager it renders. Argo CD has a
+  health check for `Prometheus` but none for `Alertmanager`, and an Alertmanager that
+  prometheus-operator cannot reconcile never gets a StatefulSet, so nothing else shows the
+  failure. `Reconciled=False` or `Available=False` reads `Degraded` with the condition's
+  reason and message; a condition older than `metadata.generation`, a missing one,
+  `Available=Degraded` or `Unknown` reads `Progressing`. The worse of that and the default
+  wins.
 
 A health function must keep judging what the previous catalog revision renders, because
 the operator can see an Application deployed from it.
@@ -1184,7 +1191,7 @@ cluster:
   init containers first, which is where `OOMKilled` shows. It reads that Pod's events only when the Pod says
   neither, such as `FailedMount` for one stuck in `ContainerCreating`.
 - `job_deployment` reads a failed Job for the reason Kubernetes gave up.
-- `dynamo_deployment` reads its graph.
+- `dynamo_deployment` reads its graph, and `kube_prometheus_stack` its Alertmanager.
 
 The reads of one component run under a 10-second deadline, which `ctx` carries. When the
 tree cannot be read, because argocd-server is down, the token is missing or the tree isn't
@@ -1293,8 +1300,9 @@ runs one worker (§3).
   in one upgrade leaves the records behind: the operator deletes its `DNSEndpoint`s, but
   external-dns may be gone before it withdraws them. Turning `--dns-enabled` off first,
   and the chart's external-dns once the records are withdrawn, removes them.
-- **More health functions.** Every chart but `job_deployment`, `dynamo_deployment` and
-  `compute_deployment` is judged by `catalogs.DefaultHealth` (§7). Not judged yet: an Argo
+- **More health functions.** Every chart but `job_deployment`, `dynamo_deployment`,
+  `compute_deployment` and `kube_prometheus_stack` is judged by `catalogs.DefaultHealth`
+  (§7). Not judged yet: an Argo
   Rollouts canary's phase, image pulls in progress, scale to zero, and a PVC of a
   `WaitForFirstConsumer` class, which stays `Progressing` until a workload mounts it and
   would hold anything after it in the same set. No health is aggregated across components.
