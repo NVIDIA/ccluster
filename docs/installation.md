@@ -222,6 +222,71 @@ helm install ccluster-ip oci://ghcr.io/nvidia/charts/ccluster-ip --version X.Y.Z
 
 Then register the cluster with the control plane using the command line below.
 
+### Values for each Kubernetes distribution
+
+The `cluster_base` charts default to a standard Kubernetes node: CNI under `/opt/cni/bin`
+and `/etc/cni/net.d`, and the NVIDIA driver and container toolkit installed on the host.
+The table lists what the catalog records for each distribution: the values to set, and the
+components to leave out because the distribution ships its own. Set the values on the
+component's entry in the `CCLComponentSet`, under the upstream chart's key, as in the
+example below.
+
+| Distribution | Set | Leave out |
+| --- | --- | --- |
+| EKS | `gpu_operator`: `gpu-operator.driver.enabled` and `gpu-operator.toolkit.enabled` to `true` | |
+| GKE (Container-Optimized OS) | `istio`: `istio-cni.cni.cniBinDir: /home/kubernetes/bin`. `gpu_operator`: driver and toolkit as on EKS; the GKE driver paths are not modelled yet ([#254](https://github.com/NVIDIA/ccluster/issues/254)) | `metrics_server` |
+| AKS | | `metrics_server` |
+| k3s, k3d | `istio`: `istio-cni.cni.cniConfDir: /var/lib/rancher/k3s/agent/etc/cni/net.d` and `istio-cni.cni.cniBinDir: /var/lib/rancher/k3s/data/cni` | `metrics_server` |
+| kind | `metrics_server`: `metrics-server.args: [--kubelet-insecure-tls]`, because kind's kubelets serve self-signed certificates | |
+
+On every distribution, until [#376](https://github.com/NVIDIA/ccluster/issues/376) makes it
+the default, also set `ingress-nginx.controller.podLabels` to
+`{sidecar.istio.io/inject: "true"}` on `ingress_nginx`. `namespace_base` enforces Istio
+mTLS, so without a sidecar nginx answers 502 for every endpoint behind it.
+
+Why each one matters:
+
+- **istio.** istio-cni installs its plugin binary and configuration on every node. A wrong
+  directory keeps `istio-cni-node` unready or, for a binary directory the container runtime
+  never scans, breaks pod networking only once a workload is scheduled. GKE mounts
+  `/opt/cni/bin` read-only, and k3s keeps its CNI plugins and configuration under
+  `/var/lib/rancher/k3s`. The Go package `catalogs/cluster_base/istio` names these paths
+  `CNIBinDirGKE`, `CNIBinDirK3s` and `CNIConfDirK3s`.
+- **metrics_server.** GKE, AKS and k3s serve the resource metrics API with their own
+  metrics-server, which the catalog's must not be installed over. Its Verifier checks the
+  `v1beta1.metrics.k8s.io` APIService, not the chart, so the distribution's server passes.
+- **gpu_operator.** The defaults turn off the operator's driver and container toolkit and
+  use the host's, which fits k3s, k3d and kind with the driver installed on the host. The
+  chart's values.yaml says to turn both on for bare metal, EKS and GKE.
+
+On a k3s plane, for example, these are the entries that differ from the defaults, and the
+set has no `metrics_server` entry:
+
+```yaml
+spec:
+  components:
+    - name: istio
+      infraPlaneRef:
+        name: edge-1
+      chart: catalogs/cluster_base/istio
+      namespace: istio-system
+      values:
+        istio-cni:
+          cni:
+            cniConfDir: /var/lib/rancher/k3s/agent/etc/cni/net.d
+            cniBinDir: /var/lib/rancher/k3s/data/cni
+    - name: ingress-nginx
+      infraPlaneRef:
+        name: edge-1
+      chart: catalogs/cluster_base/ingress_nginx
+      namespace: ingress-nginx
+      values:
+        ingress-nginx:
+          controller:
+            podLabels:
+              sidecar.istio.io/inject: "true"
+```
+
 ## Command line
 
 The `ccluster` command registers infra-plane clusters with a control plane.

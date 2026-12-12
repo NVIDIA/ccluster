@@ -55,9 +55,10 @@ const APIService = "v1beta1.metrics.k8s.io"
 // it answers discovery, and metrics-server is ready only after its first kubelet
 // scrape, so Available means metrics are being served.
 //
-// It checks the API, not this chart's objects. A managed cluster such as GKE or AKS
-// ships its own metrics-server under the same APIService, which this chart must not be
-// installed over, and that one passes too, as does any other server of the API.
+// It checks the API, not this chart's objects. A managed cluster such as GKE or AKS,
+// and k3s, ship their own metrics-server under the same APIService, which this chart
+// must not be installed over, and that one passes too, as does any other server of the
+// API.
 // Nothing in the chart depends on the cluster's domain, so the CCLClusterConfig spec is
 // not consulted.
 //
