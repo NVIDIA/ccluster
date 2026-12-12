@@ -1271,8 +1271,10 @@ runs one worker (§3).
   are still registered with `alwaysVerified` in `verifierregistry.Get()`. The checks that
   exist look for what a component provides: a CRD, a Service with a ready endpoint, an
   admission webhook with an injected CA bundle and a ready Service, an `Available`
-  APIService, a controller Lease renewed lately, a ClusterIssuer that reports Ready, or a
-  KAI Config and SchedulingShards that report Available. All but the CRD, the issuer and
+  APIService, a controller Lease renewed lately, a ClusterIssuer that reports Ready and,
+  when it solves HTTP-01, an `nginx` and `gateway` LoadBalancer with no private, loopback,
+  link-local or shared (100.64.0.0/10) address, or a KAI Config and SchedulingShards that
+  report Available. All but the CRD, the issuer and
   KAI also show that the component's pods run; issuer readiness and KAI availability are
   stored status written by another operator, so they keep reporting what it last saw if
   it stops. None checks that a CRD is Established.

@@ -7,10 +7,15 @@ SPDX-License-Identifier: Apache-2.0
 package finalstack
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -57,18 +62,28 @@ const ClusterIssuer = "acme-ca"
 // which needs the Ingress hosts to resolve publicly and port 80 of the ingress
 // LoadBalancer to be reachable from the internet.
 //
+// So a Ready issuer with an HTTP-01 solver also fails when an HTTP01LoadBalancers
+// LoadBalancer reports an address the ACME server can never reach: private, loopback,
+// link-local, or in the shared address space 100.64.0.0/10. On such a plane, such as a
+// k3s workstation whose servicelb hands out the node's LAN address, every challenge fails
+// and counts against the ACME server's failed-validation limit. A LoadBalancer that
+// reports only a hostname is not judged, nor is a public address whose port 80 is
+// blocked.
+//
 // A Ready condition whose observedGeneration is behind the issuer's generation was set
 // for an earlier spec, such as before a catalog upgrade the controller has not yet
 // reconciled, and counts as not ready whatever its status.
 //
 // Any issuer named ClusterIssuer passes, so a cluster that brings its own, such as a
-// platform-managed DNS-01 issuer of that name, verifies too. A cluster without
+// platform-managed DNS-01 issuer of that name, verifies too, whatever its LoadBalancers'
+// addresses. A cluster without
 // cert-manager has no ClusterIssuer kind, and that is reported as such rather than as a
 // failed read. Nothing here depends on the cluster's domain, so the CCLClusterConfig spec
 // is not consulted.
 //
-// r must be able to read cert-manager.io/v1 ClusterIssuers: the operator's scheme
-// registers internal/api/certmanager/v1 and its ClusterRole grants get, list and watch.
+// r must be able to read cert-manager.io/v1 ClusterIssuers and list Services: the
+// operator's scheme registers internal/api/certmanager/v1 and its ClusterRole grants get,
+// list and watch on both.
 func Verify(ctx context.Context, r client.Reader, _ cclusternvidiacomv1alpha1.CCLClusterConfigSpec) error {
 	var issuer certmanagerv1.ClusterIssuer
 	if err := r.Get(ctx, client.ObjectKey{Name: ClusterIssuer}, &issuer); err != nil {
@@ -89,9 +104,76 @@ func Verify(ctx context.Context, r client.Reader, _ cclusternvidiacomv1alpha1.CC
 				"Ready is for generation %d", ClusterIssuer, issuer.Generation, c.ObservedGeneration)
 		}
 		if c.Status == metav1.ConditionTrue {
-			return nil
+			if !issuer.HasHTTP01Solver() {
+				return nil
+			}
+			return verifyHTTP01Reachable(ctx, r)
 		}
 		return fmt.Errorf("ClusterIssuer %s not ready: %s: %s", ClusterIssuer, c.Reason, c.Message)
 	}
 	return fmt.Errorf("ClusterIssuer %s not ready", ClusterIssuer)
+}
+
+// HTTP01LoadBalancers are the ccluster.nvidia.com/loadbalancer values of the LoadBalancers
+// that ACME HTTP-01 challenges for the catalog's endpoints reach: catalogs/cluster_base's
+// ingress_nginx labels its controller Service nginx, and gateway_istio its gateway
+// Service gateway.
+var HTTP01LoadBalancers = []string{"nginx", "gateway"}
+
+// sharedAddressSpace is 100.64.0.0/10, the carrier-grade NAT range of RFC 6598, which
+// netip.Addr.IsPrivate does not cover.
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// unreachableKind names why the internet cannot reach addr, or returns "" for an address
+// it may reach.
+func unreachableKind(addr netip.Addr) string {
+	addr = addr.Unmap()
+	switch {
+	case addr.IsLoopback():
+		return "loopback"
+	case addr.IsLinkLocalUnicast():
+		return "link-local"
+	case addr.IsPrivate():
+		return "private"
+	case sharedAddressSpace.Contains(addr):
+		return "shared (100.64.0.0/10)"
+	}
+	return ""
+}
+
+// verifyHTTP01Reachable fails when an HTTP01LoadBalancers LoadBalancer Service reports an
+// IP the internet cannot reach. It names every such address, in label value, namespace
+// and name order. An address that does not parse is left to the control plane, which
+// leaves it out of DNS.
+func verifyHTTP01Reachable(ctx context.Context, r client.Reader) error {
+	var services corev1.ServiceList
+	if err := r.List(ctx, &services, client.HasLabels{cclusternvidiacomv1alpha1.LabelLoadBalancer}); err != nil {
+		return fmt.Errorf("listing LoadBalancer Services: %w", err)
+	}
+	label := func(s corev1.Service) string { return s.Labels[cclusternvidiacomv1alpha1.LabelLoadBalancer] }
+	slices.SortFunc(services.Items, func(a, b corev1.Service) int {
+		return cmp.Or(cmp.Compare(label(a), label(b)), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+	})
+	var unreachable []string
+	for _, service := range services.Items {
+		name := label(service)
+		if service.Spec.Type != corev1.ServiceTypeLoadBalancer || !slices.Contains(HTTP01LoadBalancers, name) {
+			continue
+		}
+		for _, ingress := range service.Status.LoadBalancer.Ingress {
+			addr, err := netip.ParseAddr(ingress.IP)
+			if err != nil {
+				continue
+			}
+			if kind := unreachableKind(addr); kind != "" {
+				unreachable = append(unreachable, fmt.Sprintf("LoadBalancer %q has %s address %s", name, kind, addr))
+			}
+		}
+	}
+	if len(unreachable) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s solves HTTP-01, but %s, which the ACME server cannot reach; "+
+		"give it a public address or bring an %s that uses DNS-01",
+		ClusterIssuer, strings.Join(unreachable, " and "), ClusterIssuer)
 }
