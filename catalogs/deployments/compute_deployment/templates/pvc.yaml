@@ -8,6 +8,13 @@ kind: PersistentVolumeClaim
 metadata:
   labels:
     platform.centml.ai/deployment-id: "{{ .Values.deploymentId }}"
+  # The home volume holds the user's data. Setting homePvcName stops rendering this
+  # claim, and an automated sync would prune it, so it is never pruned: once unrendered
+  # it stays, out of the Application's comparison, until it is deleted by hand.
+  # Deleting the component still deletes it with the Application's other resources.
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
   name: "{{ .Values.name }}"
   namespace: {{ .Release.Namespace }}
 spec:

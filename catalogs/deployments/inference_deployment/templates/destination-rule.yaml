@@ -3,13 +3,12 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 */ -}}
 {{/*
-  Always render this resource (do not wrap the whole file in `{{- if .session_affinity }}`).
-  ArgoCD syncs with prune=False (api/src/services/argocd.py:399), so a chart that
-  conditionally renders the DR would leave a stale DR behind on a true->false toggle.
-  By keeping the resource always present and toggling only the trafficPolicy, kubectl
-  apply's 3-way merge cleanly removes the loadBalancer field on next sync. An empty
-  DR (host only, no trafficPolicy) is a routing no-op — verified on Nebius (Istio
-  1.24.6, prod parity) that Envoy CDS is byte-equivalent to no DR.
+  Always render this resource and toggle only the trafficPolicy, rather than wrapping the
+  whole file in `{{- if .Values.sessionAffinity }}`. Turning sessionAffinity off then
+  removes the loadBalancer field in place on the next sync through apply's 3-way merge,
+  instead of depending on Argo CD's prune to delete the DR. An empty DR (host only, no
+  trafficPolicy) is a routing no-op — verified on Nebius (Istio 1.24.6, prod parity)
+  that Envoy CDS is byte-equivalent to no DR.
 */}}
 apiVersion: networking.istio.io/v1
 kind: DestinationRule

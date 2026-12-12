@@ -10,6 +10,14 @@ metadata:
   namespace: {{ $.Release.Namespace }}
   labels:
     platform.centml.ai/deployment-id: {{ $.Values.deploymentId | quote }}
+  # The name changes with revisionNumber, and the previous revision's pods still mount
+  # the old ConfigMap until the Rollout replaces them; one created by a Rollout abort or
+  # an old-ReplicaSet scale-up mounts it too. Argo CD prunes a PruneLast object only
+  # after every other resource of the sync is applied and healthy, so not in a sync
+  # whose Rollout ends Degraded. It reads the option from the live object, which is the
+  # one being pruned.
+  annotations:
+    argocd.argoproj.io/sync-options: PruneLast=true
 # binaryData carries the content base64-encoded, which Kubernetes decodes verbatim into
 # the file, so it survives byte-for-byte, trailing newlines included. The filename is
 # quoted so one like "true" or "123" stays a string map key.
