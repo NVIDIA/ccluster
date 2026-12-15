@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: Review a ccluster pull request. Use when the user asks to review, look over, or check a PR, branch or diff. Reads the change against the repository's conventions in AGENTS.md and DESIGN.md, verifies generated files and tests, and reports ranked findings. Does not post to GitHub unless asked.
+description: Review a ccluster pull request. Use when the user asks to review, look over, check or explain a PR, branch or diff. Walks through what each changed file does and which ones need a human read, checks the change against its linked issue and the repository's conventions in AGENTS.md and DESIGN.md, verifies generated files and tests, and reports ranked findings. Does not post to GitHub unless asked.
 ---
 
 # Pull request review
@@ -12,7 +12,7 @@ Report findings; do not fix them unless the user asks.
 ## 1. Load the change
 
 ```bash
-gh pr view <number> --json title,body,baseRefName,headRefName,files,additions,deletions
+gh pr view <number> --json title,body,baseRefName,headRefName,files,additions,deletions,comments,reviews,closingIssuesReferences
 gh pr diff <number>
 gh pr checks <number>
 ```
@@ -23,8 +23,68 @@ changed file in full where the diff alone does not show the surrounding logic.
 ## 2. What to check, in this order
 
 **Correctness first.** Trace the changed code paths with concrete inputs. Look for
-nil dereferences, wrong error handling, off-by-one in ordering logic, requeue loops,
-non-idempotent reconciles, and status updates that skip `observedGeneration`.
+nil dereferences, wrong error handling, off-by-one in ordering logic, requeue loops
+and non-idempotent reconciles. For controller code, work through each of these too:
+
+- Failure and retry: fail each call that can fail, one at a time. The next reconcile
+  picks up from that point, and the retry backs off.
+- Status on every return path, error paths included: it records what happened, with
+  the current `observedGeneration`.
+- Goroutines: state that two goroutines touch is guarded by a lock or owned by one of
+  them. Run the changed package's tests with `go test -race`; an envtest package needs
+  `KUBEBUILDER_ASSETS` set the way `make test` sets it.
+- Races through the API server. Different objects reconcile in parallel, such as
+  CCLComponentSets under `--componentset-max-concurrent-reconciles`, so check writes to
+  an object they share. Where two controllers write one object, each field has one
+  writer and each patch carries only its own fields; a JSON merge patch replaces a
+  whole list. The cache lags behind writes: a read right after a write can return the
+  old object, and a NotFound from the cache does not prove the object is absent.
+- Stuck calls: a call that can block takes the reconcile's `ctx` or has its own
+  timeout. A hung call returns no error, so no retry rescues it, and it holds its
+  worker or goroutine. The discovery client, which takes no `ctx`, is the usual case.
+
+**Catalog charts.** CI only lints and renders them, and test-e2e skips catalog-only PRs,
+so no check installs a catalog change before it merges. For each changed chart:
+
+- Rendered diff: render the chart at the base and at the PR head with the same values,
+  and review the diff object by object. Use its `ci/*-values.yaml` or its defaults,
+  plus values that reach each template branch the PR changes. For an upstream chart
+  bump, this diff is the change. A chart with dependencies needs
+  `helm dependency build` on each copy first, with its repositories added as
+  `hack/helm-lint-catalogs.sh` adds them.
+
+  ```bash
+  # PR head: git fetch origin pull/<number>/head:pr-<number>
+  tmp=$(mktemp -d)
+  for rev in <base> <head>; do
+    mkdir -p "$tmp/$rev"
+    git archive "$rev" catalogs/<path> | tar -x -C "$tmp/$rev"
+    helm template ci "$tmp/$rev/catalogs/<path>" -n ccluster-ci -f <values> > "$tmp/$rev.yaml"
+  done
+  diff -u "$tmp/<base>.yaml" "$tmp/<head>.yaml"
+  ```
+
+- Upgrade: Argo CD applies the new render over the objects the old one created. A
+  change to an immutable field, such as a Deployment's selector or a StatefulSet's
+  volumeClaimTemplates, fails the sync. Applications sync with prune
+  (`internal/controller/cp/cclcomponentset_builder.go`), so a renamed object is
+  deleted and created again. CRDs are the exception: Argo CD v3.5.1 puts no tracking
+  id on a CRD, so it never prunes or deletes one, even when the component is removed.
+  While ccluster has no production installs, an upgrade break is a suggestion, and the
+  changelog fragment must state it accurately.
+- Older catalog revisions: a catalog can be pinned to a revision older than the
+  operator, so Verifier and Health functions keep working on what older revisions
+  render, and drift rules are only added. A chart that renames an object keeps the
+  rule for the old name.
+- Install evidence: the PR or its comments say where the change was installed, both
+  fresh and as an upgrade from the previous revision. For an external or AI-generated
+  PR whose change only a real cluster can prove, missing evidence is a hard finding.
+
+**Spec.** The spec is the issue the PR closes (`closingIssuesReferences`) or names in
+its body or commits; read each with `gh issue view <n> --comments`. With no issue, the
+PR body is the spec, and the report says so. Find requirements that are missing or
+partial, behaviour nobody asked for, and requirements whose implementation looks wrong.
+Quote the issue line for each.
 
 **Repository invariants** (from `AGENTS.md`; a change that breaks one is a bug even if
 tests pass):
@@ -97,12 +157,30 @@ the check skipped means the filter is stale. That is a finding against the filte
 
 ## 3. Report
 
-Rank findings most severe first. For each: file and line, one sentence stating the
+Open with a walkthrough, so the reader knows the change before the findings:
+
+- What the PR does and why, in a few sentences.
+- Every changed file, one line each on what it does in this PR, marked **review** or
+  **skip**. **Review**: controller code, API types, catalog templates and values, and
+  anything that touches a repository invariant. **Skip**: generated files and
+  mechanical changes, each with its reason, such as "generated, checked above".
+  Generated files go on one line per generator.
+
+Then rank findings most severe first. For each: file and line, one sentence stating the
 defect, and the concrete scenario in which it goes wrong. Separate hard findings from
 suggestions, and say explicitly what was verified by running something versus by
 reading. If nothing is wrong, say so plainly and name what was checked.
+
+Spec findings go under their own heading after the others, ranked on their own: code
+can be correct and well shaped and still not do what the issue asked.
 
 Do not post comments or a review to GitHub unless the user explicitly asks. When asked,
 post with `gh pr review <number> --comment --body-file <file>` (or `--approve` /
 `--request-changes` only when the user chooses one) and keep the same plain-text style
 as commit bodies.
+
+## 4. Discussion
+
+The user reads the files marked **review** and comes back with questions. When the user
+disputes a finding, check it again by reading the code or running a test, then keep it
+with that evidence or withdraw it.
