@@ -338,9 +338,9 @@ class CCLClient:
         """
         component_set = self.get_component_set(name=name)
 
-        # deletionTimestamp is server-managed metadata, retained by ObjectMeta's
-        # extra="allow". The finalizer never writes conditions, so a set being torn down
-        # still carries the ones its last generation finished with.
+        # ObjectMeta's extra="allow" retains the server-managed deletionTimestamp.
+        # It takes precedence over rollout status, even before the finalizer reports
+        # teardown progress.
         if getattr(component_set.metadata, "deletionTimestamp", None) is not None:
             return False
 

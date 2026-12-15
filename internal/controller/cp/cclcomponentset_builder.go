@@ -509,9 +509,11 @@ func (r *CCLComponentSetReconciler) applicationsCondition(
 }
 
 // componentSyncStatuses builds status.componentSyncStatuses from observed Applications:
-// one entry per component in the spec that has a live Application, in spec order, then
-// one per prunable Application, in pruneOrder. Callers replace the field with the result,
-// which drops stale observations and Applications that are gone.
+// one entry per component in the spec with an Application in the caller's list, in spec
+// order, followed by prunable Applications in pruneOrder. During teardown the caller
+// includes terminating Applications. The Removal field describes only prunable
+// Applications, whose components have been removed from the spec. Rebuilding the field
+// drops stale observations and Applications that are gone.
 func (r *CCLComponentSetReconciler) componentSyncStatuses(
 	componentSet *cclusternvidiacomv1alpha1.CCLComponentSet,
 	applications map[string]*argocdv1alpha1.Application,
@@ -522,7 +524,7 @@ func (r *CCLComponentSetReconciler) componentSyncStatuses(
 	for _, component := range componentSet.Spec.Components {
 		application := applications[applicationName(componentSet.Name, component.Name)]
 		if application == nil {
-			// Omit components without a live Application.
+			// Omit components without an observed Application.
 			continue
 		}
 		statuses = append(statuses, cclusternvidiacomv1alpha1.ComponentSyncStatus{
