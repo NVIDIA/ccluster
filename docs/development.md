@@ -208,7 +208,11 @@ KEDA's `autoscaling.keda.sh/paused-replicas: "0"` suspends autoscaling and scale
 the inference Rollout or aggregated Dynamo worker to zero, including fixed replica
 configurations. Dynamo's frontend and static disaggregated pools render zero
 replicas directly. The configured HPA bounds and static pool sizes are retained
-for resume; Dynamo still requires `hpa.minReplicas >= 1` for active deployments.
+for resume. While paused, the ScaledObject also carries
+`argocd.argoproj.io/ignore-healthcheck: "true"`: KEDA reports it `Suspended`, which
+would otherwise suspend the whole Application and block later components. The other
+resources still contribute their health, and resuming restores ScaledObject health
+checks. Dynamo still requires `hpa.minReplicas >= 1` for active deployments.
 
 The route, host, certificate and bearer token Secret stay. With its replicas at zero the
 Service has no endpoints, so the Gateway answers as for any Service scaled to zero: HTTP
@@ -219,12 +223,6 @@ routing, so a request without it is still denied first.
 The Gateway reports requests made while paused under the deployment's own Service, which
 `edge.activationQuery` counts. After resume, a deployment with `hpa.minReplicas` of zero
 can therefore wake on a request sent in the five minutes before.
-
-The HTTPRoute advertises support with `platform.centml.ai/deployment-pause-version: "1"`.
-The Platform API probes a rendered chart for this annotation and falls back to
-delete-based pause without it, so keep it unconditional. Its probe still looks only for
-an Ingress, so it does not see the annotation until the Platform API is updated to read
-it; that change is tracked in the Platform API.
 
 Pausing takes effect asynchronously, through Argo CD and then KEDA or the Dynamo
 operator:

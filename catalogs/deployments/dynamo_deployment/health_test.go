@@ -90,8 +90,8 @@ func TestHealth(t *testing.T) {
 		},
 		{
 			// deploymentPaused renders every pool at zero replicas. The Dynamo operator then
-			// reports successful (docs/development.md), so a paused graph holds back no
-			// later component. Recheck this when bumping the operator.
+			// reports successful (docs/development.md). The chart excludes the paused
+			// ScaledObject from Application health; deployments.TestDeploymentPause covers it.
 			name:      "a paused graph, with no Pods and the operator successful, is Healthy",
 			aggregate: healthy,
 			resources: catalogs.ObservedResources{graph},

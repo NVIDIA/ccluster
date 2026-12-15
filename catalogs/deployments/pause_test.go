@@ -16,7 +16,10 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-const pauseKEDAAnnotation = "autoscaling.keda.sh/paused-replicas"
+const (
+	pauseKEDAAnnotation = "autoscaling.keda.sh/paused-replicas"
+	pauseArgoAnnotation = "argocd.argoproj.io/ignore-healthcheck"
+)
 
 // Pause retains resource identity, pod templates, the route and configured scaling bounds
 // so clearing the flag resumes the same deployment without a new pod revision.
@@ -61,6 +64,17 @@ decodePool:
 			if len(active) != len(paused) {
 				t.Fatal("pause changed the resource count")
 			}
+			for _, obj := range active {
+				if obj["kind"] == "ScaledObject" {
+					annotations, _, err := unstructured.NestedStringMap(obj, "metadata", "annotations")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, ignored := annotations[pauseArgoAnnotation]; ignored {
+						t.Fatal("active ScaledObject must contribute Application health")
+					}
+				}
+			}
 			var scaled, pools int
 			for i, obj := range paused {
 				switch obj["kind"] {
@@ -73,6 +87,10 @@ decodePool:
 					if a[pauseKEDAAnnotation] != "0" {
 						t.Fatal("pause must suspend KEDA at zero replicas")
 					}
+					if a[pauseArgoAnnotation] != "true" {
+						t.Fatal("paused ScaledObject must not suspend Application health")
+					}
+					unstructured.RemoveNestedField(obj, "metadata", "annotations", pauseArgoAnnotation)
 					unstructured.RemoveNestedField(obj, "metadata", "annotations", pauseKEDAAnnotation)
 					rest, _, err := unstructured.NestedStringMap(obj, "metadata", "annotations")
 					if err != nil {
@@ -122,11 +140,10 @@ decodePool:
 	}
 }
 
-// A paused deployment keeps its HTTPRoute and its Service, and the route carries an
-// annotation that the Platform API reads to pause by scaling instead of deleting.
+// A paused deployment keeps its HTTPRoute and its Service.
 // TestDeploymentPause shows that pausing changes nothing else. What a client sees while
 // paused comes from the Gateway, so no chart test covers it.
-func TestPauseCapabilityAnnotation(t *testing.T) {
+func TestPauseRetainsEndpoint(t *testing.T) {
 	helm := helmBinary(t)
 	for _, chart := range []string{inferenceChart, dynamoChart} {
 		for _, protocol := range []string{"HTTP", "GRPC"} {
@@ -140,8 +157,7 @@ func TestPauseCapabilityAnnotation(t *testing.T) {
 					objects := renderChart(t, helm, chart, filepath.Join(chart, "ci", "default-values.yaml"),
 						writeValues(t, values))
 					route := find(t, objects, "HTTPRoute", name)
-					wantEqual(t, "pause capability annotation",
-						get(route, "metadata", "annotations", "platform.centml.ai/deployment-pause-version"), "1")
+					wantEqual(t, "route annotations", get(route, "metadata", "annotations"), nil)
 					wantEqual(t, "route backend", get(route, "spec", "rules"), []any{
 						map[string]any{"backendRefs": []any{map[string]any{"name": name, "port": float64(8000)}}},
 					})

@@ -27,10 +27,9 @@ func TestHealthReportsHostnameConflict(t *testing.T) {
 	}
 }
 
-// deploymentPaused scales the Rollout to zero and the chart has no health function of its
-// own for it, so Health reports what Argo CD observes. Argo CD reports a Rollout at zero
-// replicas Healthy (docs/development.md), so a paused deployment holds back no later
-// component. Recheck this when bumping Argo Rollouts.
+// The paused ScaledObject is excluded from Application health by the chart (covered by
+// deployments.TestDeploymentPause). Health still follows the other resources' verdict,
+// including a Rollout scaling down or a Certificate that has not become ready.
 func TestHealthFollowsArgoCDWhileScalingToZero(t *testing.T) {
 	for _, tc := range []struct {
 		name, argo string
