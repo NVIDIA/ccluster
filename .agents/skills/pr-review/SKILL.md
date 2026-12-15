@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: Review a ccluster pull request. Use when the user asks to review, look over, check or explain a PR, branch or diff. Walks through what each changed file does and which ones need a human read, checks the change against its linked issue and the repository's conventions in AGENTS.md and DESIGN.md, verifies generated files and tests, and reports ranked findings. Does not post to GitHub unless asked.
+description: Review a ccluster pull request. Use when the user asks to review, look over, check or explain a PR, branch or diff. Reads the change against the repository's conventions in AGENTS.md and DESIGN.md, verifies generated files and tests, and reports ranked findings. Does not post to GitHub unless asked.
 ---
 
 # Pull request review
@@ -41,50 +41,18 @@ and non-idempotent reconciles. For controller code, work through each of these t
   old object, and a NotFound from the cache does not prove the object is absent.
 - Stuck calls: a call that can block takes the reconcile's `ctx` or has its own
   timeout. A hung call returns no error, so no retry rescues it, and it holds its
-  worker or goroutine. The discovery client, which takes no `ctx`, is the usual case.
+  worker or goroutine. Discovery takes no `ctx`: the RESTMapper behind a
+  controller-runtime client runs it on the first read of a kind, and that is where an
+  ip operator Verifier usually hangs.
 
-**Catalog charts.** CI only lints and renders them, and test-e2e skips catalog-only PRs,
-so no check installs a catalog change before it merges. For each changed chart:
-
-- Rendered diff: render the chart at the base and at the PR head with the same values,
-  and review the diff object by object. Use its `ci/*-values.yaml` or its defaults,
-  plus values that reach each template branch the PR changes. For an upstream chart
-  bump, this diff is the change. A chart with dependencies needs
-  `helm dependency build` on each copy first, with its repositories added as
-  `hack/helm-lint-catalogs.sh` adds them.
-
-  ```bash
-  # PR head: git fetch origin pull/<number>/head:pr-<number>
-  tmp=$(mktemp -d)
-  for rev in <base> <head>; do
-    mkdir -p "$tmp/$rev"
-    git archive "$rev" catalogs/<path> | tar -x -C "$tmp/$rev"
-    helm template ci "$tmp/$rev/catalogs/<path>" -n ccluster-ci -f <values> > "$tmp/$rev.yaml"
-  done
-  diff -u "$tmp/<base>.yaml" "$tmp/<head>.yaml"
-  ```
-
-- Upgrade: Argo CD applies the new render over the objects the old one created. A
-  change to an immutable field, such as a Deployment's selector or a StatefulSet's
-  volumeClaimTemplates, fails the sync. Applications sync with prune
-  (`internal/controller/cp/cclcomponentset_builder.go`), so a renamed object is
-  deleted and created again. CRDs are the exception: Argo CD v3.5.1 puts no tracking
-  id on a CRD, so it never prunes or deletes one, even when the component is removed.
-  While ccluster has no production installs, an upgrade break is a suggestion, and the
-  changelog fragment must state it accurately.
-- Older catalog revisions: a catalog can be pinned to a revision older than the
-  operator, so Verifier and Health functions keep working on what older revisions
-  render, and drift rules are only added. A chart that renames an object keeps the
-  rule for the old name.
-- Install evidence: the PR or its comments say where the change was installed, both
-  fresh and as an upgrade from the previous revision. For an external or AI-generated
-  PR whose change only a real cluster can prove, missing evidence is a hard finding.
+**Catalog charts.** When the PR changes a chart under `catalogs/`, work through every
+check in [catalog.md](catalog.md) for each changed chart.
 
 **Spec.** The spec is the issue the PR closes (`closingIssuesReferences`) or names in
-its body or commits; read each with `gh issue view <n> --comments`. With no issue, the
-PR body is the spec, and the report says so. Find requirements that are missing or
-partial, behaviour nobody asked for, and requirements whose implementation looks wrong.
-Quote the issue line for each.
+its body or commits; read each with `gh issue view <n> --comments`. With no issue, ask
+the user where the spec is; if there is none, the report says "no spec available" and
+skips this check. Find requirements that are missing or partial, behaviour nobody asked
+for, and requirements whose implementation looks wrong. Quote the spec line for each.
 
 **Repository invariants** (from `AGENTS.md`; a change that breaks one is a bug even if
 tests pass):
@@ -161,8 +129,9 @@ Open with a walkthrough, so the reader knows the change before the findings:
 
 - What the PR does and why, in a few sentences.
 - Every changed file, one line each on what it does in this PR, marked **review** or
-  **skip**. **Review**: controller code, API types, catalog templates and values, and
-  anything that touches a repository invariant. **Skip**: generated files and
+  **skip**. **Review**: controller code, API types, each changed catalog chart's
+  rendered diff rather than its template source, and anything that touches a
+  repository invariant. **Skip**: generated files and
   mechanical changes, each with its reason, such as "generated, checked above".
   Generated files go on one line per generator.
 
@@ -181,6 +150,5 @@ as commit bodies.
 
 ## 4. Discussion
 
-The user reads the files marked **review** and comes back with questions. When the user
-disputes a finding, check it again by reading the code or running a test, then keep it
-with that evidence or withdraw it.
+When the user disputes a finding, check it again by reading the code or running a test,
+then keep it with that evidence or withdraw it.
