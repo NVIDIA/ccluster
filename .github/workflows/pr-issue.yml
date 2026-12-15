@@ -1,14 +1,17 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Require every PR to link an issue of this repository in its description, as "Closes #N"
-# (or another closing keyword) or "Refs #N". The number must be an existing issue, not a
-# PR. Dependabot PRs and PRs labelled release are exempt. See "Pull requests" in
-# CONTRIBUTING.md. Self-contained (no third-party actions).
+# Require every PR to link an issue of this repository in its description, on a line of
+# its own and outside code: "Closes #N" (or another closing keyword) or "Refs #N". The
+# number must be an existing issue, not a PR. Dependabot PRs and PRs labelled release are
+# exempt. See "Pull requests" in CONTRIBUTING.md. Self-contained (no third-party actions).
+#
+# Runs on pull_request_target, so the workflow comes from main and a PR cannot change the
+# check that judges it. It never checks out or runs PR code; it reads the PR from the API.
 name: PR Issue
 
 on:
-  pull_request:
+  pull_request_target:
     # edited re-checks when the description changes; labeled and unlabeled when the
     # release label changes; synchronize re-runs on new commits so the required check
     # reports against the latest head SHA.
@@ -33,8 +36,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Read the description and labels now, not from the event: a re-run, or a fork
-          # PR's run approved later, keeps the PR as it was when the run was triggered.
+          # Read the description and labels now, not from the event: a re-run keeps the PR
+          # as it was when the run was first triggered.
           if ! pr="$(gh api "repos/${REPO}/issues/${PR_NUMBER}")"; then
             echo "::error::Could not read this PR on GitHub. Re-run this check."
             exit 1
@@ -48,13 +51,17 @@ jobs:
 
           # GitHub strips HTML comments from the squash commit, and the template's
           # comment holds example references, so only visible text counts. An unclosed
-          # comment hides the rest of the description, so it is cut to the end.
-          visible="$(printf '%s' "${body}" | perl -0777 -pe 's/<!--.*?(?:-->|\z)//gs')"
+          # comment hides the rest of the description, so it is cut to the end. A fenced
+          # code block is an example too, cut the same way when it is not closed.
+          visible="$(printf '%s' "${body}" | perl -0777 -pe 's/<!--.*?(?:-->|\z)//gs; s/^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\z)//gms')"
+          # The issue line stands alone, as the template and the commit-pr skill write it,
+          # so a reference inside prose or inline code does not count. Up to three leading
+          # spaces, as Markdown indents four or more as code.
           refs='(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? +'
           targets="(#|${REPO}#|https://github\.com/${REPO}/issues/)[0-9]+"
           numbers="$(printf '%s\n' "${visible}" \
-            | grep -oiE "(^|[^[:alnum:]_])${refs}${targets}" \
-            | grep -oE '[0-9]+$' | sort -un || true)"
+            | grep -iE "^ {0,3}${refs}${targets}[[:space:]]*$" \
+            | grep -oE '[0-9]+[[:space:]]*$' | grep -oE '[0-9]+' | sort -un || true)"
 
           err="$(mktemp)"
           kind_of='if .pull_request then "pull request" else "issue" end'
@@ -77,5 +84,5 @@ jobs:
             fi
           done
 
-          echo "::error::Link the issue this PR is for in its description: \"Closes #N\" if the PR resolves it, otherwise \"Refs #N\". Open an issue first if none exists. See CONTRIBUTING.md."
+          echo "::error::Link the issue this PR is for on a line of its own in the description, outside code: \"Closes #N\" if the PR resolves it, otherwise \"Refs #N\". Open an issue first if none exists. See CONTRIBUTING.md."
           exit 1

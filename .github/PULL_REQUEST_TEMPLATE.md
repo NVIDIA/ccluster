@@ -30,8 +30,8 @@ HOW THIS BODY IS USED:
     message. Whatever visible text you write below becomes the BODY of the
     squashed commit on `main` — so write it for someone reading `git log`:
     plain text, no Markdown, no test plan.
-    Link the issue this PR is for: "Closes #123" if it resolves it, otherwise
-    "Refs #123".
+    Link the issue this PR is for on a line of its own: "Closes #123" if it
+    resolves it, otherwise "Refs #123".
     If an AI tool wrote code, tests, docs or this text, end the body with one
     line such as "AI assistance: <tool and model> drafted the tests."
 -->

@@ -48,8 +48,9 @@ every author, maintainers included.
 
 ### Make each pull request worth a review
 
-- Every pull request is for an issue. Link it in the description with `Closes #123`
-  when the pull request resolves it, or `Refs #123` otherwise. If no issue exists, open
+- Every pull request is for an issue. Link it in the description on a line of its own:
+  `Closes #123` when the pull request resolves it, or `Refs #123` otherwise. If no
+  issue exists, open
   one first, so the problem is agreed on before the code is reviewed. A CI check fails
   until the description links an existing issue. Dependabot and release pull requests
   need none.
