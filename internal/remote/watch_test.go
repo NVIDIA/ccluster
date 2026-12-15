@@ -416,9 +416,9 @@ func TestRegistryStopsAWatchOnAClusterThatHangs(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("Stop took %s on a cluster that hangs", elapsed)
 	}
-	// The reflector can return while its list is still blocked, so Stop returning does not
-	// show the requests ended: one the watch's context did not reach would leak its
-	// goroutine and connection.
+	// When the reflector lists instead of using a watch list, it can return while its list
+	// is still blocked, so Stop returning does not show the requests ended: one the watch's
+	// context did not reach would leak its goroutine and connection.
 	waitFor(t, "every request to end", func() bool { return inFlight.Load() == 0 })
 }
 
