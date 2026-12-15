@@ -381,8 +381,12 @@ func TestRegistryStopsAWatchOnAClusterThatHangs(t *testing.T) {
 
 	// Unlike a refused port, a server that accepts the connection and never answers fails
 	// nothing: only cancelling the request ends the list.
-	var requests atomic.Int32
+	var requests, inFlight atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Counted in flight before it counts as a request, so the waits below never see a
+		// request that is not yet in flight.
+		inFlight.Add(1)
+		defer inFlight.Add(-1)
 		requests.Add(1)
 		<-r.Context().Done()
 	}))
@@ -412,6 +416,10 @@ func TestRegistryStopsAWatchOnAClusterThatHangs(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("Stop took %s on a cluster that hangs", elapsed)
 	}
+	// The reflector can return while its list is still blocked, so Stop returning does not
+	// show the requests ended: one the watch's context did not reach would leak its
+	// goroutine and connection.
+	waitFor(t, "every request to end", func() bool { return inFlight.Load() == 0 })
 }
 
 func TestRegistryStartStopsEveryWatchWhenTheManagerStops(t *testing.T) {

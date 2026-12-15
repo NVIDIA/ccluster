@@ -301,9 +301,9 @@ or stale event costs one idempotent pass.
 - The `ccluster_remote_watches` gauge counts active watches.
 
 Not everything is visible through the watch: the infra-plane operator and its CRD being
-installed, or a cluster coming back to a watch that was dropped, arrive as no event on the
-object. A failed write is therefore retried every minute, and a written one is reconciled
-again every `--infraplane-resync-period` (default 5m) as a safety net.
+installed, or a cluster coming back, arrive as no event on the object. A failed write is
+therefore retried every minute, and a written one is reconciled again every
+`--infraplane-resync-period` (default 5m) as a safety net.
 
 ### DNS: a wildcard record per LoadBalancer, published by external-dns
 
