@@ -1005,6 +1005,13 @@ would uninstall them concurrently and the order would be lost. So `teardownNext`
 gone (requeuing every 15s) before starting the next. Only when none remain is the
 `ccluster.nvidia.com/argocd-applications` finalizer dropped.
 
+Teardown reports `Progressing=True/Terminating` at the current generation. The message names
+the Application it is waiting for and counts the owned Applications still seen on that
+pass. The same read refreshes `componentSyncStatuses`, including removed components whose
+Applications are still present. A failed Application delete is reported in the condition
+before the controller retries. Once no owned Applications remain, the controller removes
+its finalizer even if recording that last observation fails.
+
 Applications of removed components that were still waiting go first, in the order removal
 uses; the components in the spec follow. Teardown finishes the removal before it starts on
 the rest. A removed component has no position to compare with the rest, so neither order is
@@ -1060,7 +1067,7 @@ forever despite syncing perfectly well, and since release requires `Healthy` **a
 | `CCLInfraPlane` | `DNSReady` | external-dns has read the current `DNSEndpoint` pointing `*.<lb>.<domain>` at each of the plane's labelled LoadBalancers, and every name and address makes a valid record (§3). It does not mean the records were written. Reasons: `Published`, `Pending`, `LoadBalancerPending`, `InvalidLoadBalancer`, `DNSEndpointCRDMissing`, `DNSEndpointConflict`, `DNSEndpointError`, `DNSDisabled`. |
 | `CCLComponentSet` | `Validated` | Every `infraPlaneRef` resolves to a CCLInfraPlane that is `Available` for its current generation. Reasons: `ComponentsAccepted`, `InfraPlaneNotFound`, `InfraPlaneNotReady`. |
 | `CCLComponentSet` | `ComponentsApplied` | The current spec has been written for the components the rollout has reached; the message counts them (§5). Reasons: `ApplicationsCreated`, `ApplicationCRDMissing`, `ApplicationConflict`, `ApplicationFailed`. |
-| `CCLComponentSet` | `Progressing` | `True/WaveSyncing` while the rollout is advancing, with a message naming the component being waited on and whether it waits for Argo CD to sync the spec the operator wrote or for what it deployed to become healthy; `True/WaveSyncFailed` when the last sync of the current spec failed, with Argo CD's message, until a later sync of it succeeds; `True/ComponentRemoving` once every component has finished and the Applications of removed components are being deleted, naming the one being waited on; `True` with the `Validated` reason, such as `InfraPlaneNotFound`, when validation failed and the component being waited on needs the operator to write or delete its Application; `False/RolloutComplete` when every component has synced the current spec and is healthy, and no removed component's Application is left. |
+| `CCLComponentSet` | `Progressing` | `True/WaveSyncing` while the rollout is advancing, with a message naming the component being waited on and whether it waits for Argo CD to sync the spec the operator wrote or for what it deployed to become healthy; `True/WaveSyncFailed` when the last sync of the current spec failed, with Argo CD's message, until a later sync of it succeeds; `True/ComponentRemoving` once every component has finished and the Applications of removed components are being deleted, naming the one being waited on; `True` with the `Validated` reason, such as `InfraPlaneNotFound`, when validation failed and the component being waited on needs the operator to write or delete its Application; `False/RolloutComplete` when every component has synced the current spec and is healthy, and no removed component's Application is left. During [teardown](#teardown-runs-in-reverse-one-at-a-time), `True/Terminating` identifies the Application blocking deletion and the remaining count while Applications are still present. |
 | `CCLClusterConfig` | `Verified` | Every `catalogs/cluster_base` component is installed in the infra-plane cluster and configured for it, and no two LoadBalancers share a name (§3a). Reasons: `ComponentsVerified`, `ComponentsNotVerified`, `LoadBalancerConflict`. |
 
 `ApplicationCRDMissing` is reported rather than returned as an error: Argo CD may simply not

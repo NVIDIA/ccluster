@@ -230,6 +230,7 @@ const (
 	// ComponentRemoving: every component has finished, and the Applications of
 	// components no longer in the spec are being deleted, one at a time.
 	CCLComponentSetReasonComponentRemoving = "ComponentRemoving"
+	CCLComponentSetReasonTerminating       = "Terminating"
 
 	// ComponentsApplied.
 	CCLComponentSetReasonApplicationsCreated   = "ApplicationsCreated"

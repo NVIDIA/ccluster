@@ -7,6 +7,7 @@ package cp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -273,9 +274,9 @@ func (r *CCLComponentSetReconciler) applyComponents(
 	if applyErr == nil && allFinished {
 		// Every component had finished on its current spec before the writes, so none of
 		// the writes above changed a spec.
-		var pruned bool
-		pruned, applyErr = r.pruneNext(ctx, componentSet, prunable)
-		changed = changed || pruned
+		var prunedApplication string
+		prunedApplication, applyErr = r.pruneNext(ctx, componentSet, prunable)
+		changed = changed || prunedApplication != ""
 	}
 	status, reason, message, retryErr := r.applicationsCondition(componentSet, written, applyErr)
 
@@ -386,19 +387,60 @@ func (r *CCLComponentSetReconciler) finalize(
 	if !controllerutil.ContainsFinalizer(componentSet, componentSetFinalizerName) {
 		return ctrl.Result{}, nil
 	}
+	log := logf.FromContext(ctx)
 
-	remaining, err := r.teardownNext(ctx, componentSet)
+	all, err := listApplications(ctx, r.Client, componentSet)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	owned := ownedApplications(componentSet, all)
+	prunable := prunableApplications(componentSet, owned)
+	remaining := len(owned)
+	message := "No Applications remain"
+	var deleteErr error
 	if remaining > 0 {
+		var application string
+		application, deleteErr = r.teardownNext(ctx, componentSet, owned, prunable)
+		if deleteErr != nil {
+			message = fmt.Sprintf("Failed to delete Application %q (%d remaining): %v", application, remaining, deleteErr)
+		} else {
+			message = fmt.Sprintf("Waiting for Application %q to be deleted (%d remaining)", application, remaining)
+		}
+	} else {
+		for _, name := range sortedNames(all) {
+			log.Info("Left Application owned by another CCLComponentSet in place",
+				"application", name, "namespace", componentSet.Namespace)
+		}
+	}
+
+	base := componentSet.DeepCopy()
+	componentSet.Status.ComponentSyncStatuses = r.componentSyncStatuses(componentSet, owned, prunable)
+	statusErr := r.setConditions(ctx, componentSet, base, condition(
+		cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing, metav1.ConditionTrue,
+		cclusternvidiacomv1alpha1.CCLComponentSetReasonTerminating, message))
+
+	if remaining > 0 {
+		if deleteErr != nil {
+			return ctrl.Result{}, errors.Join(deleteErr, statusErr)
+		}
+		if apierrors.IsConflict(statusErr) {
+			log.V(1).Info("Requeued CCLComponentSet after its teardown status write conflicted")
+			return ctrl.Result{RequeueAfter: statusConflictRetryInterval}, nil
+		}
+		if statusErr != nil {
+			return ctrl.Result{}, statusErr
+		}
 		// The Application watch brings us back as soon as one is really gone; the
 		// interval is only a backstop.
 		return ctrl.Result{RequeueAfter: teardownRetryInterval}, nil
 	}
 
+	// Cleanup is complete, so a status write failure must not hold the finalizer.
+	if statusErr != nil {
+		log.V(1).Info("Could not record completed CCLComponentSet teardown", "error", statusErr)
+	}
 	// Ignore NotFound if deletion completed before this finalizer patch.
-	base := componentSet.DeepCopy()
+	base = componentSet.DeepCopy()
 	controllerutil.RemoveFinalizer(componentSet, componentSetFinalizerName)
 	return ctrl.Result{}, client.IgnoreNotFound(r.Patch(ctx, componentSet, client.MergeFrom(base)))
 }

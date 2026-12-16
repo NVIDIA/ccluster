@@ -309,8 +309,8 @@ func (c *Client) IsComponentSetFinished(ctx context.Context, name string) (bool,
 // It makes no API call, so a program that already holds the object, from an informer's
 // cache or a list, can check it directly.
 func ComponentSetFinished(componentSet *cclusternvidiacomv1alpha1.CCLComponentSet) bool {
-	// The finalizer never writes conditions, so a set being torn down still carries the
-	// ones its last generation finished with.
+	// The deletion timestamp takes precedence over rollout status, even before the
+	// finalizer reports teardown progress.
 	if componentSet.DeletionTimestamp != nil {
 		return false
 	}
