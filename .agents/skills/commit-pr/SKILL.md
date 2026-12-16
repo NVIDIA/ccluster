@@ -117,8 +117,7 @@ Plain text, not Markdown. It is the squash-merge commit message.
    complete sentences that name the concrete thing that changed and say what it does now.
    Order by importance, not by file.
 3. A blank line, then the issue line: Closes #N when the PR resolves the issue, otherwise
-   Refs #N. An issue whose acceptance criteria need hardware evidence the PR lacks is not
-   resolved. Every PR links an issue, as
+   Refs #N. Every PR links an issue, as
    [CONTRIBUTING.md](../../../CONTRIBUTING.md#make-each-pull-request-worth-a-review)
    requires; when you do not know which one, ask the user which to link or whether to
    open one.
@@ -179,13 +178,14 @@ gh pr create --title "<type>(<scope>): <summary>" --body-file - <<'BODY'
 BODY
 ```
 
-Do not add labels or reviewers unless asked. Open the PR as a draft (`--draft`) when asked,
-or when it lacks the evidence from real hardware or a real cluster that
-[CONTRIBUTING.md](../../../CONTRIBUTING.md#show-what-you-tested) asks for.
+Do not add labels or reviewers unless asked. Open the PR as a draft (`--draft`) when asked.
+Do not open a PR that lacks the evidence from real hardware or a real cluster that
+[CONTRIBUTING.md](../../../CONTRIBUTING.md#show-what-you-tested) asks for; tell the user
+what is missing instead.
 
 Then post the test comment that the same section requires. It covers what CI does not
 show: each command you ran beyond CI and its result, with only the output that shows it,
-and what neither you nor CI ran and why (for example, no GPU node, or the full e2e tier).
+and what neither you nor CI ran and why (for example, the full e2e tier).
 When CI covers the whole change, the comment is one line that says so; do not repeat
 what `gh pr checks` already shows. Markdown is fine here: the comment does not enter git
 history.

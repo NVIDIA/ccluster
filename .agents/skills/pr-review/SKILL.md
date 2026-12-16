@@ -71,9 +71,8 @@ When the change shows its effect only on real hardware or a real cluster, such a
 `gpu_operator`, `network_operator` or `longhorn` charts in `catalogs/cluster_base/`, or
 cloud load balancer settings, look for the author's evidence from one in a PR comment
 that covers the change as it now is ("Show what you tested" in `CONTRIBUTING.md`). A PR
-without it is a hard finding. Such a PR links the issues that need the hardware with
-`Refs`; a closing keyword such as `Closes` there is a finding too, since merging would
-close an issue nobody verified.
+without it is a hard finding. If its author cannot run the change on such hardware, the
+report recommends closing the PR and moving what the author found to the issue.
 
 **Code shape.** A reader follows the call chain without detours. Check each new type,
 interface, name, guard and comment against the shape the repository already uses:

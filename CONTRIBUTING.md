@@ -32,11 +32,11 @@ every author, maintainers included.
   network or storage drivers, or cloud load balancers, the comment includes evidence
   from one: the cluster and hardware, the commands, and the output that shows the change
   working.
-- Without that evidence, open the pull request as a draft and say what you could not
-  verify. Link an issue whose acceptance criteria need that hardware with `Refs #123`,
-  not a closing keyword such as `Closes #123` or `Fixes #123`, which closes the issue
-  on merge.
-- Maintainers do not approve such a pull request until they have seen that evidence.
+- If you cannot run the change on such hardware or cluster, do not open a pull request.
+  Comment on the issue instead with what you found and the change you propose, so that
+  someone who has the hardware can make and test it.
+- Maintainers do not review such a pull request until that evidence is posted, and close
+  it if its author cannot provide it.
 
 ### Disclose AI assistance
 
