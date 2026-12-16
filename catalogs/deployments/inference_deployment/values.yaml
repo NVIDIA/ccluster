@@ -14,6 +14,8 @@ enableLogging: true
 healthcheck: /
 # Protocol the container serves, HTTP or GRPC; the Service declares it to Istio.
 backendProtocol: HTTP
+# Stop serving replicas while retaining the endpoint and configuration.
+deploymentPaused: false
 # Gateway API implementation behind the cluster's shared Gateway; selects its templates
 # in catalogs/deployments/edge. Must match the cluster. Only istio is supported.
 gatewayImplementation: istio

@@ -16,6 +16,8 @@ containerPort: 8000
 kserveGrpcMetricsPort: 8788
 # Frontend protocol, HTTP or GRPC.
 backendProtocol: HTTP
+# Stop serving replicas while retaining the endpoint and configuration.
+deploymentPaused: false
 # Gateway API implementation behind the cluster's shared Gateway; selects its templates
 # in catalogs/deployments/edge. Must match the cluster. Only istio is supported.
 gatewayImplementation: istio

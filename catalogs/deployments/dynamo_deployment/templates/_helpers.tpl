@@ -324,7 +324,7 @@ priorityClassName: {{ .priorityClassName | quote }}
 {{- $efa := hasKey ($root.Values.kvTransfer | default dict) "efa" -}}
 - name: {{ .name }}
   type: {{ $role }}
-  replicas: {{ $pool.replicas | default 1 | int }}
+  replicas: {{ if $root.Values.deploymentPaused }}0{{ else }}{{ $pool.replicas | default 1 | int }}{{ end }}
   podTemplate:
     {{- $annotations := dict
           "nvidia.com/deployment-rolling-update-max-surge" ($root.Values.rolloutStrategy.maxSurge | int | toString)

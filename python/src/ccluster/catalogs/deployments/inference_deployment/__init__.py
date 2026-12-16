@@ -399,6 +399,13 @@ class Values(BaseModel):
     ContainerPort is the port the container serves on, and the port the Service,
     HTTPRoute and readiness probe target. Required; it may not be an Istio port.
     """
+    deployment_paused: Annotated[bool | None, Field(alias="deploymentPaused")] = None
+    """
+    DeploymentPaused scales serving replicas to zero and keeps the endpoint and
+    configuration. The Gateway answers requests with HTTP 503, or UNAVAILABLE for
+    gRPC, after checking the bearer token. Scaling is asynchronous; false resumes
+    the configured replica counts. The chart ships false.
+    """
     hpa: HPA | None = None
     """
     HPA bounds the KEDA ScaledObject. The chart ships one fixed replica.
@@ -441,7 +448,8 @@ class Values(BaseModel):
     """
     rollout_paused: Annotated[bool | None, Field(alias="rolloutPaused")] = None
     """
-    RolloutPaused pauses the Rollout. The chart ships false.
+    RolloutPaused pauses rollout progression without scaling replicas to zero.
+    Use DeploymentPaused to stop serving replicas. The chart ships false.
     """
     backend_protocol: Annotated[
         BackendProtocol | None, Field(alias="backendProtocol", title="BackendProtocol")
