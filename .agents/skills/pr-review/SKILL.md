@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: Review a ccluster pull request. Use when the user asks to review, look over, or check a PR, branch or diff. Reads the change against the repository's conventions in AGENTS.md and DESIGN.md, verifies generated files and tests, and reports ranked findings. Does not post to GitHub unless asked.
+description: Review a ccluster pull request. Use when the user asks to review, look over, check or explain a PR, branch or diff. Reads the change against the repository's conventions in AGENTS.md and DESIGN.md, verifies generated files and tests, and reports ranked findings. Does not post to GitHub unless asked.
 ---
 
 # Pull request review
@@ -12,7 +12,7 @@ Report findings; do not fix them unless the user asks.
 ## 1. Load the change
 
 ```bash
-gh pr view <number> --json title,body,baseRefName,headRefName,files,additions,deletions
+gh pr view <number> --json title,body,baseRefName,headRefName,files,additions,deletions,comments,reviews,closingIssuesReferences
 gh pr diff <number>
 gh pr checks <number>
 ```
@@ -23,8 +23,36 @@ changed file in full where the diff alone does not show the surrounding logic.
 ## 2. What to check, in this order
 
 **Correctness first.** Trace the changed code paths with concrete inputs. Look for
-nil dereferences, wrong error handling, off-by-one in ordering logic, requeue loops,
-non-idempotent reconciles, and status updates that skip `observedGeneration`.
+nil dereferences, wrong error handling, off-by-one in ordering logic, requeue loops
+and non-idempotent reconciles. For controller code, work through each of these too:
+
+- Failure and retry: fail each call that can fail, one at a time. The next reconcile
+  picks up from that point, and the retry backs off.
+- Status on every return path, error paths included: it records what happened, with
+  the current `observedGeneration`.
+- Goroutines: state that two goroutines touch is guarded by a lock or owned by one of
+  them. Run the changed package's tests with `go test -race`; an envtest package needs
+  `KUBEBUILDER_ASSETS` set the way `make test` sets it.
+- Races through the API server. Different objects reconcile in parallel, such as
+  CCLComponentSets under `--componentset-max-concurrent-reconciles`, so check writes to
+  an object they share. Where two controllers write one object, each field has one
+  writer and each patch carries only its own fields; a JSON merge patch replaces a
+  whole list. The cache lags behind writes: a read right after a write can return the
+  old object, and a NotFound from the cache does not prove the object is absent.
+- Stuck calls: a call that can block takes the reconcile's `ctx` or has its own
+  timeout. A hung call returns no error, so no retry rescues it, and it holds its
+  worker or goroutine. Discovery takes no `ctx`: the RESTMapper behind a
+  controller-runtime client runs it on the first read of a kind, and that is where an
+  ip operator Verifier usually hangs.
+
+**Catalog charts.** When the PR changes a chart under `catalogs/`, work through every
+check in [catalog.md](catalog.md) for each changed chart.
+
+**Spec.** The spec is the issue the PR closes (`closingIssuesReferences`) or names in
+its body or commits; read each with `gh issue view <n> --comments`. With no issue, ask
+the user where the spec is; if there is none, the report says "no spec available" and
+skips this check. Find requirements that are missing or partial, behaviour nobody asked
+for, and requirements whose implementation looks wrong. Quote the spec line for each.
 
 **Repository invariants** (from `AGENTS.md`; a change that breaks one is a bug even if
 tests pass):
@@ -97,12 +125,30 @@ the check skipped means the filter is stale. That is a finding against the filte
 
 ## 3. Report
 
-Rank findings most severe first. For each: file and line, one sentence stating the
+Open with a walkthrough, so the reader knows the change before the findings:
+
+- What the PR does and why, in a few sentences.
+- Every changed file, one line each on what it does in this PR, marked **review** or
+  **skip**. **Review**: controller code, API types, each changed catalog chart's
+  rendered diff rather than its template source, and anything that touches a
+  repository invariant. **Skip**: generated files and
+  mechanical changes, each with its reason, such as "generated, checked above".
+  Generated files go on one line per generator.
+
+Then rank findings most severe first. For each: file and line, one sentence stating the
 defect, and the concrete scenario in which it goes wrong. Separate hard findings from
 suggestions, and say explicitly what was verified by running something versus by
 reading. If nothing is wrong, say so plainly and name what was checked.
+
+Spec findings go under their own heading after the others, ranked on their own: code
+can be correct and well shaped and still not do what the issue asked.
 
 Do not post comments or a review to GitHub unless the user explicitly asks. When asked,
 post with `gh pr review <number> --comment --body-file <file>` (or `--approve` /
 `--request-changes` only when the user chooses one) and keep the same plain-text style
 as commit bodies.
+
+## 4. Discussion
+
+When the user disputes a finding, check it again by reading the code or running a test,
+then keep it with that evidence or withdraw it.

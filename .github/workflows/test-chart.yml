@@ -30,9 +30,10 @@ jobs:
       - name: Lint the charts
         run: make helm-lint
 
-      # test-e2e skips catalog-only PRs, so this is the only check that renders a catalog
-      # template before it merges. Charts with required values render with the files in
-      # their ci/ directory; cluster_base charts fetch their upstream dependencies.
+      # test-e2e installs only the cluster_base charts installClusterBase names, so for
+      # every other catalog chart this is the only check that renders a template before
+      # it merges. Charts with required values render with the files in their ci/
+      # directory; cluster_base charts fetch their upstream dependencies.
       - name: Lint and render the catalog charts
         run: make helm-lint-catalogs
 
