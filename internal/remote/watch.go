@@ -205,6 +205,11 @@ func (r *Registry) run(
 	// sync there is nothing to turn - the reconcile that started the watch reports its own
 	// write - so a failed list is only kept, to say why a watch that never syncs is dropped.
 	var listErr atomic.Pointer[error]
+	// lost is set by the first failure the informer reports after the sync and cleared by
+	// the next event, which the relist after a reconnect delivers (resync 0 sends an Update
+	// even for an unchanged object). A cluster that stays away then enqueues the plane once
+	// rather than on every retry; its ClusterUnreachable requeue keeps retrying the write.
+	var lost atomic.Bool
 	if err := informer.SetWatchErrorHandlerWithContext(
 		func(_ context.Context, _ *toolscache.Reflector, err error) {
 			if !informer.HasSynced() {
@@ -212,14 +217,20 @@ func (r *Registry) run(
 				return
 			}
 			log.Info("Lost watch on infra-plane cluster, retrying", "reason", err.Error())
-			r.enqueue(plane)
+			if lost.CompareAndSwap(false, true) {
+				r.enqueue(plane)
+			}
 		}); err != nil {
 		return err
 	}
+	changed := func() {
+		lost.Store(false)
+		r.enqueue(plane)
+	}
 	registration, err := informer.AddEventHandler(toolscache.ResourceEventHandlerFuncs{
-		AddFunc:    func(any) { r.enqueue(plane) },
-		UpdateFunc: func(any, any) { r.enqueue(plane) },
-		DeleteFunc: func(any) { r.enqueue(plane) },
+		AddFunc:    func(any) { changed() },
+		UpdateFunc: func(any, any) { changed() },
+		DeleteFunc: func(any) { changed() },
 	})
 	if err != nil {
 		return err

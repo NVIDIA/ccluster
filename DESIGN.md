@@ -295,8 +295,11 @@ or stale event costs one idempotent pass.
   CCLInfraPlane is found gone. `Stop` waits for the informer's goroutines to finish.
 - Only the elected leader reconciles, so only it holds watches; a new leader rebuilds them
   on its first pass. The registry is a manager Runnable that stops every watch on
-  shutdown. A lost connection is retried by the informer and enqueues the plane, whose
-  write then reports `ClusterUnreachable`.
+  shutdown. A lost connection is retried by the informer. The first failure it reports
+  enqueues the plane, whose write then reports `ClusterUnreachable`; the informer's further
+  retries do not, until the relist after the reconnect delivers the object again. A
+  refused connection on a running watch is not reported: the informer retries the watch
+  from where it stopped, without a relist.
 - The `ccluster_remote_watches` gauge counts active watches.
 
 Not everything is visible through the watch: the infra-plane operator and its CRD being
