@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Require every PR to link an issue of this repository in its description, on a line of
+# its own and outside code: "Closes #N" (or another closing keyword) or "Refs #N". The
+# number must be an existing issue, not a PR. Dependabot PRs and PRs labelled release are
+# exempt. See "Pull requests" in CONTRIBUTING.md. Self-contained (no third-party actions).
+#
+# Runs on pull_request_target, so the workflow comes from main and a PR cannot change the
+# check that judges it. It never checks out or runs PR code; it reads the PR from the API.
+name: PR Issue
+
+on:
+  pull_request_target:
+    # edited re-checks when the description changes; labeled and unlabeled when the
+    # release label changes; synchronize re-runs on new commits so the required check
+    # reports against the latest head SHA.
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+    branches: [main]
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  pr-issue:
+    name: Check linked issue
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the description links an issue
+        env:
+          # Passed via env (never inlined into the script) to avoid injection.
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Read the description and labels now, not from the event: a re-run keeps the PR
+          # as it was when the run was first triggered.
+          if ! pr="$(gh api "repos/${REPO}/issues/${PR_NUMBER}")"; then
+            echo "::error::Could not read this PR on GitHub. Re-run this check."
+            exit 1
+          fi
+          is_release="$(printf '%s' "${pr}" | jq 'any(.labels[].name; . == "release")')"
+          if [ "${PR_AUTHOR}" = "dependabot[bot]" ] || [ "${is_release}" = "true" ]; then
+            echo "Dependabot and release PRs need no linked issue."
+            exit 0
+          fi
+          body="$(printf '%s' "${pr}" | jq -r '.body // ""')"
+
+          # GitHub strips HTML comments from the squash commit, and the template's
+          # comment holds example references, so only visible text counts. An unclosed
+          # comment hides the rest of the description, so it is cut to the end. A fenced
+          # code block is an example too, cut the same way when it is not closed.
+          visible="$(printf '%s' "${body}" | perl -0777 -pe 's/<!--.*?(?:-->|\z)//gs; s/^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\z)//gms')"
+          # The issue line stands alone, as the template and the commit-pr skill write it,
+          # so a reference inside prose or inline code does not count. Up to three leading
+          # spaces, as Markdown indents four or more as code.
+          refs='(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? +'
+          targets="(#|${REPO}#|https://github\.com/${REPO}/issues/)[0-9]+"
+          numbers="$(printf '%s\n' "${visible}" \
+            | grep -iE "^ {0,3}${refs}${targets}[[:space:]]*$" \
+            | grep -oE '[0-9]+[[:space:]]*$' | grep -oE '[0-9]+' | sort -un || true)"
+
+          err="$(mktemp)"
+          kind_of='if .pull_request then "pull request" else "issue" end'
+          for n in ${numbers}; do
+            # A number that does not exist is the author's to fix; any other API error
+            # (rate limit, outage) is not, so it fails with its own message.
+            if ! kind="$(gh api "repos/${REPO}/issues/${n}" --jq "${kind_of}" 2>"${err}")"; then
+              if grep -qE 'HTTP (404|410)' "${err}"; then
+                kind="missing"
+              else
+                cat "${err}" >&2
+                echo "::error::Could not look up #${n} on GitHub. Re-run this check."
+                exit 1
+              fi
+            fi
+            echo "#${n}: ${kind}"
+            if [ "${kind}" = "issue" ]; then
+              echo "The description links issue #${n}. ✅"
+              exit 0
+            fi
+          done
+
+          echo "::error::Link the issue this PR is for on a line of its own in the description, outside code: \"Closes #N\" if the PR resolves it, otherwise \"Refs #N\". Open an issue first if none exists. See CONTRIBUTING.md."
+          exit 1
