@@ -35,13 +35,15 @@ type Values struct {
 // HTTP-01 challenges, and a request passes only with the token that a Secret in the
 // namespace serving its host on port 443 sets; see bearer-authz/ in this chart.
 type BearerAuthz struct {
-	// Image is the bearer-authz image. It must provide /bearer-authz. The chart ships
-	// ghcr.io/nvidia/ccluster-bearer-authz at this repository's VERSION.
+	// Image is the bearer-authz image. It must provide /bearer-authz. Unset, the chart
+	// uses ghcr.io/nvidia/ccluster-bearer-authz at the image tag the control-plane
+	// operator passes to every chart, the one built with the catalog revision the
+	// operator deploys.
 	Image *string `json:"image,omitempty"`
 }
 
-// Validate rejects an empty bearerAuthz.image, which would render a Deployment that cannot
-// pull and so deny every request through the Gateway.
+// Validate rejects an empty bearerAuthz.image, as compute_deployment does an empty
+// sshInjectorImage: unset, not empty, selects the default.
 func (v Values) Validate() error {
 	if v.BearerAuthz != nil && v.BearerAuthz.Image != nil && *v.BearerAuthz.Image == "" {
 		return errors.New("bearerAuthz.image is empty; leave it unset for the default")

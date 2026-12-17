@@ -24,8 +24,10 @@ class BearerAuthz(BaseModel):
     )
     image: str | None = None
     """
-    Image is the bearer-authz image. It must provide /bearer-authz. The chart ships
-    ghcr.io/nvidia/ccluster-bearer-authz at this repository's VERSION.
+    Image is the bearer-authz image. It must provide /bearer-authz. Unset, the chart
+    uses ghcr.io/nvidia/ccluster-bearer-authz at the image tag the control-plane
+    operator passes to every chart, the one built with the catalog revision the
+    operator deploys.
     """
 
 

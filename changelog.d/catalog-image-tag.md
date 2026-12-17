@@ -10,3 +10,6 @@
   development catalog runs the launcher built from the same commit. Rendered without that
   value, as with `helm template` or by an operator without `--catalog-image-tag`, it fails
   unless `sshInjectorImage` is set.
+- **Breaking:** `gateway_istio` takes the tag of its `ccluster-bearer-authz` image from
+  `global.ccluster.imageTag` the same way. Without that value it fails to render unless
+  `bearerAuthz.image` is set, and every later `cluster_base` component waits for it.

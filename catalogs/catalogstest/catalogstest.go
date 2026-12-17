@@ -20,11 +20,17 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/yaml"
+
+	"github.com/NVIDIA/ccluster/catalogs"
 )
 
+// ImageTag is the catalogs.ImageTagKey value Render sets, as the cp operator does on
+// every chart.
+const ImageTag = "ci"
+
 // Render runs helm template on the chart directory with the chart's default values and
-// returns the rendered objects. It runs $HELM, or helm on PATH, as the Makefile does. CI
-// must have helm; elsewhere the test is skipped without it.
+// ImageTag, and returns the rendered objects. It runs $HELM, or helm on PATH, as the
+// Makefile does. CI must have helm; elsewhere the test is skipped without it.
 func Render(t testing.TB, chart string) []unstructured.Unstructured {
 	t.Helper()
 	helm, err := exec.LookPath(cmp.Or(os.Getenv("HELM"), "helm"))
@@ -45,7 +51,8 @@ func Render(t testing.TB, chart string) []unstructured.Unstructured {
 		t.Fatal(err)
 	}
 	out, err := exec.CommandContext(t.Context(), helm,
-		"template", "ci", chart, "--namespace", "ccluster-ci").Output()
+		"template", "ci", chart, "--namespace", "ccluster-ci",
+		"--set-string", catalogs.ImageTagKey+"="+ImageTag).Output()
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		t.Fatalf("helm template %s: %v\n%s", chart, err, exitErr.Stderr)
 	} else if err != nil {

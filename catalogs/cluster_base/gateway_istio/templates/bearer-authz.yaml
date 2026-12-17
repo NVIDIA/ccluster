@@ -77,7 +77,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: bearer-authz
-          image: {{ .Values.bearerAuthz.image | quote }}
+          image: {{ include "bearerAuthzImage" . | quote }}
           ports:
             - name: http
               containerPort: 8000

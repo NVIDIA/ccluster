@@ -270,11 +270,15 @@ directory puts a contract change in one diff. `compute_deployment/compute-ssh/` 
   [Build and release contracts](build-and-release.md).
 - `make deploy-cp` and `make run-cp` pass `CATALOG_IMAGE_TAG`, by default the last
   release in `VERSION`, while `CATALOG_REVISION` defaults to `main`. A change to the
-  contract must keep the chart working with that launcher until the next release. To run
+  contract must keep the chart working with that image until the next release. To run
   a changed launcher on kind, `make load-compute-ssh` and deploy with
   `CATALOG_IMAGE_TAG=<IMG_TAG>`; on another cluster, use the `<sha12>` that `main.yml`
   pushed for a merged commit, or set the chart's image value (`sshInjectorImage` for
-  `compute_deployment`).
+  `compute_deployment`, `bearerAuthz.image` for `gateway_istio`).
+- A new image has no tag at the last release until the release after it merges. Until
+  then, deploy with `CATALOG_IMAGE_TAG` set to a merged commit's `<sha12>`. With the
+  default, `gateway_istio`'s bearer-authz cannot pull and the Gateway answers every
+  request with 503.
 
 ## Python generation
 

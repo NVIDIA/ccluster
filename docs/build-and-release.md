@@ -89,8 +89,8 @@ with the changelog; the release workflow stamps artifacts from its tag and
 Catalog charts name no version either. Argo CD renders them from git, where nothing can
 be stamped, so the cp operator passes the image tag to every chart as
 `global.ccluster.imageTag`, from its `--catalog-image-tag`. The packaged cp chart sets
-that flag next to `--catalog-revision`, and `compute_deployment` pulls
-`ccluster-compute-ssh` at that tag.
+that flag next to `--catalog-revision`. `compute_deployment` pulls `ccluster-compute-ssh`
+and `gateway_istio` pulls `ccluster-bearer-authz` at that tag.
 
 - Every merge to `main` runs `main.yml`, publishing every image as `:<sha>` and
   `:<next>-dev.<N>`, the charts as `<next>-dev.<N>` and `ccluster-py==<next>.dev<N>`, the
