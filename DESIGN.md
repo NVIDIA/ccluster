@@ -328,7 +328,7 @@ render for any other. The Gateway's name, namespace and `http` listener stay the
 every implementation, so the common objects and the `acme-ca` solver do not change. The
 Certificate's label `ccluster.nvidia.com/acme-solver: gateway` selects that solver, which
 answers HTTP-01 on the `http` listener. A Certificate without the label, such as the one
-cert-manager creates for a platform chart's Ingress under `*.nginx.<domain>`, solves
+cert-manager creates for an Ingress under `*.nginx.<domain>`, solves
 through the nginx ingress class, because that is where its host's DNS record leads.
 The host leaves out the namespace, so deployments on one plane
 need distinct names; nothing yet enforces it. Naming the record after the label, rather
@@ -1341,12 +1341,13 @@ runs one worker (§3).
   request arrived on, so a host's token applies on every port: a request on another port,
   which another namespace's listener may route to its own backend, is checked against the
   port-443 owner's token. Owning a host per port needs that port in the check request.
-- **More health functions.** Every chart but `job_deployment`, `dynamo_deployment` and
-  `compute_deployment` is judged by `catalogs.DefaultHealth` (§7). Not judged yet: an Argo
-  Rollouts canary's phase, image pulls in progress, scale to zero (a deployment paused with
-  `deploymentPaused` reports `Healthy`; see `docs/development.md`), and a PVC of a
-  `WaitForFirstConsumer` class, which stays `Progressing` until a workload mounts it and
-  would hold anything after it in the same set. No health is aggregated across components.
+- **More health functions.** Every chart but `job_deployment`, `inference_deployment`,
+  `dynamo_deployment` and `compute_deployment` is judged by `catalogs.DefaultHealth` (§7).
+  Not judged yet: an Argo Rollouts canary's phase, image pulls in progress, scale to zero
+  (a deployment paused with `deploymentPaused` reports `Healthy`; see
+  `docs/development.md`), and a PVC of a `WaitForFirstConsumer` class, which stays
+  `Progressing` until a workload mounts it and would hold anything after it in the same
+  set. No health is aggregated across components.
 - **Test coverage.** `internal/controller/cp` has substantial envtest suites, but they invoke
   `Reconcile` directly rather than running the controllers in the test manager, so the
   watches and map functions are exercised only as plain functions. `test/e2e` splits into a

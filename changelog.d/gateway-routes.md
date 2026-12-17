@@ -18,6 +18,10 @@
   listener to its Service. The default host is `<name>.gateway.<domain>` instead of
   `<name>.nginx.<domain>`; `deploymentUrl` still overrides it. The infra plane needs the
   Gateway API CRDs, the shared Gateway, and cert-manager with Gateway API support.
+- **Breaking:** A host that `deploymentUrl` sets outside `*.gateway.<domain>` needs a DNS
+  record that leads to the shared Gateway's LoadBalancer, not to nginx's. Otherwise the
+  Certificate's HTTP-01 challenge fails, and each failure counts against Let's Encrypt's
+  limit of 5 failed validations per host per hour.
 - **Breaking:** `inference_deployment` and `dynamo_deployment` depend on
   `catalogs/deployments/edge` through `file://../edge`. Argo CD builds the dependency
   itself; rendering a chart with Helm directly needs `helm dependency build` first.
@@ -26,6 +30,9 @@
   `inference_deployment` or `dynamo_deployment` is `Progressing` until its certificate is
   issued and `Degraded` while an issuance has failed. Without DNS for the host, its set
   does not reach `RolloutComplete`.
+- On an upgrade in place, the Certificate cert-manager created for the old Ingress is also
+  named `<name>-tls` and has the Ingress as its owner. Kubernetes deletes it when Argo CD
+  prunes the Ingress, and Argo CD's self-heal then creates it again from the chart.
 - **Breaking:** In Go, the `inference_deployment` and `dynamo_deployment` `Values` embed
   `deployments.Endpoint`, which holds `Domain`, `DeploymentURL`,
   `EndpointCertificateAuthority`, `EndpointBearerToken` and `GatewayImplementation`. A
@@ -36,8 +43,10 @@
   sets no route timeout), and sends no `Strict-Transport-Security` header. For
   `inference_deployment` it no longer rewrites the Host header to
   `<name>.<namespace>.svc.cluster.local`: the container sees the client's Host. A plain-HTTP
-  request to the host gets 404 where nginx redirected it to HTTPS: the host's only
-  listener is HTTPS, and the Gateway's port 80 listener serves only ACME challenges.
+  request to the host is no longer redirected to HTTPS. Without a valid bearer token the
+  Gateway's authorization service answers it with 401; with one it gets 404, since the
+  host's only listener is HTTPS and the Gateway's port 80 listener serves only ACME
+  challenges.
 - **Breaking:** `inference_deployment` and `dynamo_deployment` require
   `endpointBearerToken`: `Validate` rejects a deployment without one, or with a space,
   tab, CR or LF in it, and the chart fails to render, since the Gateway's authorization
