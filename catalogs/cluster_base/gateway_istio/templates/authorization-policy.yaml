@@ -16,8 +16,9 @@ spec:
       gateway.networking.k8s.io/gateway-name: ccl-gateway
   action: CUSTOM
   provider:
-    # meshConfig.extensionProviders in the istio component. istiod rejects the policy
-    # while no provider has this name.
+    # meshConfig.extensionProviders in the istio component. While no provider has this
+    # name, istiod accepts the policy anyway, logs "failed to process CUSTOM action", and
+    # denies every request the rules below match.
     name: bearer-authz
   # A request matching either rule is checked. The ports are the gateway pod's listener
   # ports, which equal the Service ports for a Gateway istiod deploys.
