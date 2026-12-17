@@ -28,6 +28,7 @@ func crd(name string) client.Object {
 func TestVerify(t *testing.T) {
 	installed := []client.Object{
 		crd("gateways.gateway.networking.k8s.io"), crd("httproutes.gateway.networking.k8s.io"),
+		crd("listenersets.gateway.networking.k8s.io"),
 	}
 	tests := []struct {
 		name    string
@@ -47,6 +48,14 @@ func TestVerify(t *testing.T) {
 			name:    "no HTTPRoute CRD",
 			objects: []client.Object{crd("gateways.gateway.networking.k8s.io")},
 			want:    "CustomResourceDefinition httproutes.gateway.networking.k8s.io not found",
+		},
+		{
+			// Gateway API CRDs from before ListenerSet joined the standard channel.
+			name: "no ListenerSet CRD",
+			objects: []client.Object{
+				crd("gateways.gateway.networking.k8s.io"), crd("httproutes.gateway.networking.k8s.io"),
+			},
+			want: "CustomResourceDefinition listenersets.gateway.networking.k8s.io not found",
 		},
 		{
 			// CRDs from before Gateway API v1.0 serve HTTPRoute as v1beta1 at most. The

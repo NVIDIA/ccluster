@@ -45,21 +45,23 @@ func New(
 	return catalogs.Entry(Chart, namespace, values)
 }
 
-// crds are the kinds cert-manager uses with its Gateway API support on: it watches
-// Gateways and creates an HTTPRoute for each ACME HTTP-01 challenge.
+// crds are the kinds the cluster's Gateway API users need. cert-manager, with its Gateway
+// API support on, watches Gateways and creates an HTTPRoute for each ACME HTTP-01
+// challenge. Each deployment's catalogs/deployments/edge templates add its HTTPS listener
+// to the shared Gateway in a ListenerSet, which gateway_istio's bearer-authz watches.
 var crds = []string{
 	"gateways.gateway.networking.k8s.io",
 	"httproutes.gateway.networking.k8s.io",
+	"listenersets.gateway.networking.k8s.io",
 }
 
 // HTTPRouteKind is the kind Verify checks is served. The ip operator reads it from the
 // API server, not its cache (see catalogs.VerifyKindServed).
 var HTTPRouteKind = schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"}
 
-// Verify checks that the cluster has what cert_manager's GatewayAPI switch needs: the
-// crds exist and gateway.networking.k8s.io/v1 is served. Without that API, cert-manager's
-// controller exits at startup (pkg/controller/context.go in v1.21.3), so no certificate
-// is issued.
+// Verify checks that the crds exist and gateway.networking.k8s.io/v1 is served. With
+// cert_manager's GatewayAPI switch on, cert-manager's controller exits at startup without
+// that API (pkg/controller/context.go in v1.21.3), so no certificate is issued.
 func Verify(ctx context.Context, r client.Reader, _ cclusternvidiacomv1alpha1.CCLClusterConfigSpec) error {
 	for _, crd := range crds {
 		if err := catalogs.VerifyCRDExists(ctx, r, crd); err != nil {
