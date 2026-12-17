@@ -11,6 +11,25 @@ istiod:
   defaultPodDisruptionBudget:
     enabled: true
     minAvailable: 1
+  meshConfig:
+    extensionProviders:
+      # bearer-authz, the ext_authz service gateway_istio runs; its AuthorizationPolicy
+      # names this provider. Patched into the mesh ConfigMap by hand instead of set here,
+      # it would take field ownership from Helm and fail the next istiod upgrade.
+      - name: bearer-authz
+        envoyExtAuthzHttp:
+          service: bearer-authz.gateway-system.svc.cluster.local
+          port: 8000
+          # The service reads the token from Authorization and the host from Host, which
+          # carries the request's original host.
+          includeRequestHeadersInCheck: ["authorization", "host"]
+          # Bounds a hung check. Istio's default is 600s.
+          timeout: 1s
+          # A failed or timed-out check denies the request.
+          failOpen: false
+          # Such a denial says the check could not run, not that the token is wrong, so
+          # clients retry it like any other outage. Istio's default is 403.
+          statusOnError: "503"
 
 istio-gateway:
   # Disabled by default to avoid the istiod-webhook race on first

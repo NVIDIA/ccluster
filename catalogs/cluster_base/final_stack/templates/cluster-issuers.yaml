@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 ---
 # acme-ca is the issuer the deployment charts' Certificates
 # (catalogs/deployments/inference_deployment and dynamo_deployment) request, and the one
-# the Ingresses of platform charts on this cluster name in their
-# cert-manager.io/cluster-issuer annotation.
+# Ingresses on this cluster name in their cert-manager.io/cluster-issuer annotation, such
+# as those of an older catalog revision or of charts outside this catalog.
 #
 # The name is shared with platform-managed clusters, where acme-ca is a DNS-01 issuer
 # for a different CA. Here it is Let's Encrypt over HTTP-01, answered where the host's DNS
