@@ -70,6 +70,12 @@ linters:
           - goconst
         path: catalogs/deployments/dynamo_deployment/.+_test\.go
         text: '^string `(observedGeneration|status)` has \d+ occurrences, make it a constant$'
+      # JSON field names, as the Certificate, ListenerSet and HTTPRoute that the edge
+      # library renders write them:
+      - linters:
+          - goconst
+        path: catalogs/deployments/(gateway|pause)_test\.go
+        text: '^string `(group|kind|name|port)` has \d+ occurrences, make it a constant$'
       # JSON field names, as Argo CD's cluster config writes them:
       - linters:
           - goconst

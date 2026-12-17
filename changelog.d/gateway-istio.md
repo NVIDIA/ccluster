@@ -1,9 +1,9 @@
 ### Added
 - `catalogs/cluster_base/gateway_istio` creates the cluster's shared Gateway API Gateway,
   `gateway-system/ccl-gateway`, which istiod serves. It has one HTTP listener on port 80 and
-  accepts routes and ListenerSets from every namespace, for deployments to use; no chart
-  attaches to it yet. Its Service is labelled as LoadBalancer `gateway`, so the control plane
-  publishes `*.gateway.<domain>`. istiod scales it from 4 to 180 replicas with a
+  accepts routes and ListenerSets from every namespace; `inference_deployment` and
+  `dynamo_deployment` attach to it. Its Service is labelled as LoadBalancer `gateway`, so
+  the control plane publishes `*.gateway.<domain>`. istiod scales it from 4 to 180 replicas with a
   PodDisruptionBudget of 50%, the settings `ingress_nginx` uses. `cluster_base.Components()`
   installs it after `istio`.
 

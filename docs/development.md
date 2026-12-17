@@ -90,8 +90,9 @@ in Argo CD; [DESIGN.md](../DESIGN.md#6-why-serversideapply-is-mandatory) explain
 
 ## Catalog components
 
-Each chart directory under `catalogs/` is both a Helm chart and a Go package covered by
-module-wide builds, tests and lint. A compile error here also breaks controller-gen.
+Each component chart directory under `catalogs/` is both a Helm chart and a Go package
+covered by module-wide builds, tests and lint; the `deployments/edge` library chart below
+has no Go package. A compile error here also breaks controller-gen.
 See [the catalog design](../DESIGN.md#the-typed-catalog-and-what-it-does-not-guarantee)
 for validation boundaries and why deployment choices belong to callers.
 
@@ -100,7 +101,8 @@ upstream platform charts, so each `Values` nests the upstream values under the c
 key. `catalogs/deployments/` holds the tenant workload charts written here
 (`inference_deployment`, `compute_deployment`, `job_deployment`, `dynamo_deployment`);
 their `Values` is the chart's own top-level document with camelCase keys, the pod-level
-fields most of them share come from embedding `deployments.Workload`, the autoscaling
+fields most of them share come from embedding `deployments.Workload`, the inference and
+dynamo charts' Gateway fields from embedding `deployments.Endpoint`, the autoscaling
 and rollout types live in the `deployments` package, and every `Values` implements
 `Validate()`. `catalogs/resources/` holds the resources those workloads reference:
 `kai_gpu_queues` (the KAI scheduler quota tree the `kaiQueue` value joins) and
@@ -110,6 +112,18 @@ no values. These charts derive everything namespace-scoped from
 the release namespace, which Argo CD sets to the component's `namespace`; they take no
 tenant identifier. Render one locally with
 `helm template <name> catalogs/<path> -n <namespace> -f <values>`.
+
+`catalogs/deployments/edge` is a library chart, not a component: it has no Go package and
+renders nothing itself. `inference_deployment` and `dynamo_deployment` depend on it through
+`file://../edge` and include its templates for the shared Gateway (Certificate,
+ListenerSet, HTTPRoute, bearer token Secret) and for the Gateway implementation their
+`gatewayImplementation` value selects, one `templates/<implementation>/` directory each.
+Argo CD builds the dependency before rendering; locally, run
+`helm dependency build catalogs/deployments/<chart>` first, and delete the `charts/` and
+`Chart.lock` it writes afterwards. `make helm-lint-catalogs` and the Go render tests build
+it in a copy. A new implementation is a new directory defining the same templates as
+`templates/istio/`, plus its name in `edge.gatewayImplementation` and in
+`deployments.GatewayImplementation`.
 
 When adding or changing a component:
 
@@ -180,6 +194,57 @@ When adding or changing a component:
   archives. List any image source subdirectory too. This is separate from the generated
   operator-chart ignore files.
 - Run `make python-generate` after changing values types or their doc comments.
+
+### Pausing inference and Dynamo deployments
+
+Set `deploymentPaused: true` in an `inference_deployment` or `dynamo_deployment`
+component's values to stop its serving replicas while keeping its Application,
+Gateway route, Services, Secrets and configuration. Set it back to `false` to resume
+the configured replica counts. In Go the field is `DeploymentPaused`; in Python
+it is `deployment_paused`. Inference's `rolloutPaused` only pauses rollout
+progression and does not stop replicas.
+
+KEDA's `autoscaling.keda.sh/paused-replicas: "0"` suspends autoscaling and scales
+the inference Rollout or aggregated Dynamo worker to zero, including fixed replica
+configurations. Dynamo's frontend and static disaggregated pools render zero
+replicas directly. The configured HPA bounds and static pool sizes are retained
+for resume. While paused, the ScaledObject also carries
+`argocd.argoproj.io/ignore-healthcheck: "true"`: KEDA reports it `Suspended`, which
+would otherwise suspend the whole Application and block later components. The other
+resources still contribute their health, and resuming restores ScaledObject health
+checks. Dynamo still requires `hpa.minReplicas >= 1` for active deployments.
+
+The route, host, certificate and bearer token Secret stay. With its replicas at zero the
+Service has no endpoints, so the Gateway answers as for any Service scaled to zero: HTTP
+503 with Envoy's `no healthy upstream` body, or for a gRPC Service a trailers-only
+UNAVAILABLE (14). The body is not customised. bearer-authz checks the token before
+routing, so a request without it is still denied first.
+
+The Gateway reports requests made while paused under the deployment's own Service, which
+`edge.activationQuery` counts. After resume, a deployment with `hpa.minReplicas` of zero
+can therefore wake on a request sent in the five minutes before.
+
+Pausing takes effect asynchronously, through Argo CD and then KEDA or the Dynamo
+operator:
+
+- Setting `deploymentPaused` does not confirm that pods have stopped. A blocked sync can
+  leave serving pods running, so check the Application's sync status and the live pods
+  before assuming GPU capacity is free.
+- While replicas are still scaling down, the component reports what it observes
+  (`Progressing`), not the pause request.
+- Once the replicas are gone, the component reports `Healthy`, so it does not hold back
+  the components after it in the same set. Argo Rollouts reports `Healthy` for a Rollout
+  at zero replicas, and Dynamo operator 1.5.1 treats zero desired replicas as ready, in
+  both its Deployment and Grove paths. Check both again when bumping either.
+- Resuming needs working KEDA triggers. If the Prometheus query fails, a KEDA-managed
+  workload can stay at zero even when its configured minimum is positive.
+
+Tested with KEDA 2.19.0 and Dynamo operator 1.5.1: the operator accepts the
+`DynamoGraphDeploymentScalingAdapter` at zero and holds it there, and the graph reports
+ready. Apply the chart with server-side apply, as the Applications do. A client-side
+`kubectl apply` of a `dynamo_deployment` is rejected by the operator's webhook with
+`replicas: Forbidden: cannot be modified directly when scaling adapter is enabled`,
+paused or not, because it sends the `components` list without the worker's replicas.
 
 ### Images built beside a chart
 
@@ -450,7 +515,7 @@ The operator writes a DNSEndpoint per CCLInfraPlane only with `--dns-enabled`
 (`CCLUSTER_DNS_ENABLED`); without it, it writes none, deletes those it wrote, and reports
 `DNSReady=False/DNSDisabled`. To publish
 `*.<lb>.<domain>` for each CCLInfraPlane, pointing at its LoadBalancers labelled
-`ccluster.nvidia.com/loadbalancer: <lb>` (`*.nginx.<domain>` at its ingress; DESIGN.md §3):
+`ccluster.nvidia.com/loadbalancer: <lb>` (`*.gateway.<domain>` at its shared Gateway; DESIGN.md §3):
 
 1. Create the DNS zone for the base domain, say `planes.example.com`, and delegate it from
    its parent. It covers every plane. external-dns writes each record into the most

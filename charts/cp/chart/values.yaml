@@ -82,8 +82,8 @@ manager:
   ##
   ## With CCLUSTER_DNS_ENABLED=true the operator also writes a DNSEndpoint per
   ## CCLInfraPlane, pointing "*.<lb>.<domain>" at each of the plane's LoadBalancers labelled
-  ## ccluster.nvidia.com/loadbalancer: <lb>, such as "*.nginx.<domain>" at its ingress,
-  ## <domain> being the plane's derived one. Set it together with the `external-dns`
+  ## ccluster.nvidia.com/loadbalancer: <lb>, such as "*.gateway.<domain>" at its shared
+  ## Gateway, <domain> being the plane's derived one. Set it together with the `external-dns`
   ## dependency below, which publishes them, or alone for an external-dns installed
   ## elsewhere. Unset, the operator writes no DNSEndpoint, deletes those it wrote, and
   ## reports DNSReady False/DNSDisabled, so that an external-dns reading DNSEndpoints in
@@ -415,7 +415,7 @@ external-dns:
   ## to them, so values.schema.json rejects one.
   extraArgs:
     ## A TXT ownership record is named after the record it owns plus its type, which for
-    ## a wildcard is "a-*.nginx.<domain>": a "*" that is not a whole label is not a
+    ## a wildcard is "a-*.gateway.<domain>": a "*" that is not a whole label is not a
     ## wildcard, and most DNS providers reject it. This names it
-    ## "a-wildcard.nginx.<domain>" instead.
+    ## "a-wildcard.gateway.<domain>" instead.
     txt-wildcard-replacement: wildcard

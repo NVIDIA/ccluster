@@ -75,6 +75,21 @@ collected a fragment, describe further changes in a new one. An amendment can co
 with a release that deletes the fragment, and git reports it rather than merging it.
 The `release` skill is the one place fragments are consolidated into `CHANGELOG.md`.
 
+## Public repository check
+
+Before committing or updating the PR description, apply the public repository boundary
+in [pr-review](../pr-review/SKILL.md). Inspect added lines and the final PR text, not just
+whether tests pass. Look for private Platform implementation references and new legacy
+annotation keys; an existing key does not justify a new one. Confirm that any new
+capability marker has a real consumer and a supported public contract before shipping it.
+
+When the change relies on another controller's runtime behaviour, verify its contribution
+to aggregate Application health rather than inferring it from the workload alone. If a
+review asks for live validation, record reproducible steps, relevant versions and actual
+output in the PR description, even when that needs more space than the usual summary.
+State fixture substitutions and any missing checks; never present render tests or direct
+kubectl apply as a CCLComponentSet/operator/Argo CD run.
+
 ## 4. Stage and commit
 
 Stage explicit paths, never `git add -A`. Every commit is signed off (DCO is enforced):

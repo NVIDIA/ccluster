@@ -76,6 +76,18 @@ tests pass):
   `metav1.Condition` for status.
 - Leader election IDs and the `-cp` / `-ip` split are untouched.
 
+**Public repository boundary.** ccluster is public and independent of the private
+Platform application. Check newly added code, comments, docs, tests and PR text for
+private service names, internal source paths/functions, private URLs and new
+`platform.centml.ai/` keys. Existing legacy keys are not precedent for adding more;
+do not broaden this review into removing unrelated existing integrations.
+
+For a proposed annotation, label or capability flag, identify its actual consumer and
+public contract. A hypothetical future private caller is not enough to add it. Prefer
+having that caller select a supported catalog revision; keep its implementation details
+in its own repository. A public integration belongs here only when the task requires it
+and its contract is supported by the code or public documentation.
+
 **Generated files.** If the PR touches `api/`, any `+kubebuilder:` marker or doc comment
 on an API type, `config/`, `catalogs/**/*.go` or `hack/pyschema/`, confirm the generated
 outputs are in the PR and match. Run the generators locally on the PR head when in doubt:
@@ -93,6 +105,16 @@ findings: they will be overwritten.
 **Tests.** New behaviour needs an envtest spec in `internal/controller/cp/`; a new RBAC
 need is only proven by `make test-e2e`. Table tests are for states envtest cannot reach,
 not for coverage. Check that assertions test the contract, not the implementation.
+
+For health or ordering changes involving another controller, verify the health of the
+whole Application at the pinned versions, including auxiliary rendered resources.
+For example, a zero-replica Rollout can be Healthy while its paused KEDA ScaledObject
+makes the Application Suspended. A test that supplies Healthy as input proves only how
+that input is handled; it does not establish what Argo CD actually reports. Rendering
+and direct kubectl apply do not prove operator/Argo CD reconciliation. When that runtime
+behaviour is material, request or run a CCLComponentSet pause/resume check that observes
+Application and component health, replicas, endpoint responses and a later component's
+update. Distinguish live evidence, fixtures and untested assumptions in the report.
 
 **Code shape.** A reader follows the call chain without detours. Check each new type,
 interface, name, guard and comment against the shape the repository already uses:

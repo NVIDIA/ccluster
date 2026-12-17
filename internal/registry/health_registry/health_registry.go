@@ -82,7 +82,7 @@ func Get() *Registry {
 	r.Register(prometheusadapter.Chart, catalogs.DefaultHealth)
 	r.Register(computedeployment.Chart, computedeployment.Health)
 	r.Register(dynamodeployment.Chart, dynamodeployment.Health)
-	r.Register(inferencedeployment.Chart, catalogs.DefaultHealth)
+	r.Register(inferencedeployment.Chart, inferencedeployment.Health)
 	r.Register(jobdeployment.Chart, jobdeployment.Health)
 	r.Register(kaigpuqueues.Chart, catalogs.DefaultHealth)
 	r.Register(persistentvolume.Chart, catalogs.DefaultHealth)

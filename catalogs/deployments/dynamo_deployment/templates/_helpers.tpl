@@ -2,13 +2,6 @@
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 SPDX-License-Identifier: Apache-2.0
 */ -}}
-{{/* Frontend Service auto-created by the Dynamo operator follows the convention
-     `${dgd-name}-frontend`. Centralize the lookup here so ingress/service templates
-     stay in sync with any future operator naming change. */}}
-{{- define "dynamo.frontendServiceName" -}}
-{{- printf "%s-frontend" .Values.name -}}
-{{- end -}}
-
 {{/* Runtime env shared by the Frontend and every worker role. */}}
 {{- define "dynamo.runtimeEnv" -}}
 - name: DYN_EVENT_PLANE
@@ -331,7 +324,7 @@ priorityClassName: {{ .priorityClassName | quote }}
 {{- $efa := hasKey ($root.Values.kvTransfer | default dict) "efa" -}}
 - name: {{ .name }}
   type: {{ $role }}
-  replicas: {{ $pool.replicas | default 1 | int }}
+  replicas: {{ if $root.Values.deploymentPaused }}0{{ else }}{{ $pool.replicas | default 1 | int }}{{ end }}
   podTemplate:
     {{- $annotations := dict
           "nvidia.com/deployment-rolling-update-max-surge" ($root.Values.rolloutStrategy.maxSurge | int | toString)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	"github.com/NVIDIA/ccluster/catalogs"
+	"github.com/NVIDIA/ccluster/catalogs/deployments"
 	"github.com/NVIDIA/ccluster/catalogs/deployments/deploymentstest"
 )
 
@@ -26,6 +27,7 @@ const (
 	graphKey = "DynamoGraphDeployment/llm"
 
 	crashLoopBackOff = "CrashLoopBackOff"
+	podsNotReady     = "PodsNotReady"
 )
 
 func TestHealth(t *testing.T) {
@@ -37,6 +39,7 @@ func TestHealth(t *testing.T) {
 		Health:      degraded,
 		Info:        map[string]string{catalogs.InfoStatusReason: crashLoopBackOff},
 	}
+	listenerSet, conflictedListenerSet := deploymentstest.ListenerSet("llm", "llm.gateway.plane.tenant.example.com", true)
 	dgdWithStatus := func(generation int64, status map[string]any) map[string]any {
 		// The DynamoGraphDeployment's JSON field names read best as written.
 		return map[string]any{
@@ -87,6 +90,28 @@ func TestHealth(t *testing.T) {
 			wantHealth: v1alpha1.ComponentHealthHealthy,
 		},
 		{
+			// deploymentPaused renders every pool at zero replicas. The Dynamo operator then
+			// reports successful (docs/development.md). The chart excludes the paused
+			// ScaledObject from Application health; deployments.TestDeploymentPause covers it.
+			name:      "a paused graph, with no Pods and the operator successful, is Healthy",
+			aggregate: healthy,
+			resources: catalogs.ObservedResources{graph},
+			reader: &deploymentstest.Reader{Objects: map[string]map[string]any{
+				graphKey: dgd(4, 4, "successful", "", ""),
+			}},
+			wantHealth: v1alpha1.ComponentHealthHealthy,
+		},
+		{
+			name:      "a graph that is still scaling down for a pause is Progressing",
+			aggregate: healthy,
+			resources: catalogs.ObservedResources{graph},
+			reader: &deploymentstest.Reader{Objects: map[string]map[string]any{
+				graphKey: dgd(4, 4, "pending", "pods_not_ready", "frontend: 1/0 ready"),
+			}},
+			wantHealth: v1alpha1.ComponentHealthProgressing,
+			wantReason: podsNotReady,
+		},
+		{
 			name:      "pending while Argo CD, which leaves the graph out, reports Healthy",
 			aggregate: healthy,
 			resources: catalogs.ObservedResources{graph},
@@ -105,7 +130,7 @@ func TestHealth(t *testing.T) {
 				graphKey: dgd(2, 2, "failed", "pods_not_ready", "frontend: 0/1 ready"),
 			}},
 			wantHealth: v1alpha1.ComponentHealthDegraded,
-			wantReason: "PodsNotReady",
+			wantReason: podsNotReady,
 		},
 		{
 			name:      "the operator has not seen the current spec",
@@ -176,6 +201,18 @@ func TestHealth(t *testing.T) {
 			wantReason: crashLoopBackOff,
 		},
 		{
+			name:      "a hostname conflict is worse than a pending graph",
+			aggregate: "Progressing",
+			resources: catalogs.ObservedResources{graph, listenerSet},
+			reader: &deploymentstest.Reader{Objects: map[string]map[string]any{
+				"DynamoGraphDeployment/llm": dgd(2, 2, "pending", "pods_not_ready", ""),
+				"ListenerSet/llm":           conflictedListenerSet,
+			}},
+			wantHealth:  v1alpha1.ComponentHealthDegraded,
+			wantReason:  deployments.ReasonHostnameConflict,
+			wantMessage: "ListenerSet llm: another ListenerSet on the Gateway already serves",
+		},
+		{
 			name:      "an operator that does not set observedGeneration",
 			aggregate: healthy,
 			resources: catalogs.ObservedResources{graph},
@@ -192,7 +229,7 @@ func TestHealth(t *testing.T) {
 				graphKey: dgd(2, 0, "failed", "pods_not_ready", ""),
 			}},
 			wantHealth: v1alpha1.ComponentHealthDegraded,
-			wantReason: "PodsNotReady",
+			wantReason: podsNotReady,
 		},
 		{
 			name:        "a graph gone since the tree was cached keeps the default health",
