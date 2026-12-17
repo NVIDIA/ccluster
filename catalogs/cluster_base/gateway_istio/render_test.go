@@ -138,3 +138,19 @@ func TestGatewayParameters(t *testing.T) {
 		t.Errorf("ConfigMap %s deployment spreads no pods of Gateway %s", ref.Name, gw.Name)
 	}
 }
+
+// TestBearerAuthzImage checks that bearer-authz runs the image built with the catalog:
+// the tag the cp operator passes to every chart, when bearerAuthz.image is unset.
+func TestBearerAuthzImage(t *testing.T) {
+	var deployment appsv1.Deployment
+	catalogstest.Only(t, catalogstest.Render(t, "."), "Deployment", &deployment)
+	want := "ghcr.io/nvidia/ccluster-bearer-authz:" + catalogstest.ImageTag
+	containers := deployment.Spec.Template.Spec.Containers
+	images := make([]string, 0, len(containers))
+	for _, c := range containers {
+		images = append(images, c.Image)
+	}
+	if len(images) != 1 || images[0] != want {
+		t.Errorf("Deployment %s runs images %v, want [%s]", deployment.Name, images, want)
+	}
+}

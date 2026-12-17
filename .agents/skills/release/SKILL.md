@@ -123,18 +123,9 @@ The root `VERSION` file is the only committed version. Write the bare version to
 
 ```bash
 echo X.Y.Z > VERSION            # or X.Y.Z-rc.N
-sed -i.bak 's|^sshInjectorImage: ghcr.io/nvidia/ccluster-compute-ssh:.*|sshInjectorImage: ghcr.io/nvidia/ccluster-compute-ssh:X.Y.Z|' \
-  catalogs/deployments/compute_deployment/values.yaml && rm catalogs/deployments/compute_deployment/values.yaml.bak
-sed -i.bak 's|^  image: ghcr.io/nvidia/ccluster-bearer-authz:.*|  image: ghcr.io/nvidia/ccluster-bearer-authz:X.Y.Z|' \
-  catalogs/cluster_base/gateway_istio/values.yaml && rm catalogs/cluster_base/gateway_istio/values.yaml.bak
 make check-version VERSION=X.Y.Z
-go test ./catalogs/deployments/compute_deployment/ ./catalogs/cluster_base/gateway_istio/
-git status --short              # only CHANGELOG.md, VERSION, those values.yaml and deleted changelog.d/ fragments
+git status --short              # only CHANGELOG.md, VERSION and deleted changelog.d/ fragments
 ```
-
-The `compute_deployment` launcher image and the `gateway_istio` bearer-authz image are the
-catalog values that name a release: catalogs are read from git, so the release workflow
-cannot stamp them. Their tests fail when the tag and `VERSION` differ.
 
 Nothing else is bumped. `charts/*/chart/Chart.yaml` stays at `0.0.0-dev` and
 `python/pyproject.toml` at `0.0.0.dev0`; the release workflow stamps every artifact from

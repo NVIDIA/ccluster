@@ -71,6 +71,11 @@ import (
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 )
 
+// ImageTagKey is the key of the Helm value the control-plane operator sets on every
+// chart from its --catalog-image-tag. A chart that runs an image built here takes the
+// image's tag from it; see DESIGN.md §4.
+const ImageTagKey = "global.ccluster.imageTag"
+
 // Validator is implemented by a chart's Values when the chart cannot be installed
 // without some of them. Entry calls Validate on any values that implement it, which is
 // the only point at which a missing required value is caught — the API server does not
@@ -102,8 +107,8 @@ type DriftSpec struct {
 // component package's New delegates to.
 //
 // Values implementing Validator are validated first. Values that marshal to null or an
-// empty object are dropped rather than stored: the builder omits the Application's helm
-// block entirely when Values is nil or its Raw is empty (see applicationSpec in
+// empty object are dropped rather than stored: the builder writes no Helm values when
+// Values is nil or its Raw is empty (see applicationSpec in
 // internal/controller/cp/cclcomponentset_builder.go), and storing an empty object would
 // defeat that and hand Helm a meaningless override.
 func Entry(

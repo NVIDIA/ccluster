@@ -86,17 +86,19 @@ The root `VERSION` file is the committed release version. A release PR changes i
 with the changelog; the release workflow stamps artifacts from its tag and
 `make check-version` checks that the two agree. Operator `Chart.yaml` versions stay
 `0.0.0-dev`, and `python/pyproject.toml` stays `0.0.0.dev0` in the committed tree.
-The exceptions are `compute_deployment`'s default `sshInjectorImage` and
-`gateway_istio`'s default `bearerAuthz.image`: catalogs are read from git, so the release
-PR writes those image tags into the charts' `values.yaml` next to `VERSION`, and a test
-fails when a tag and `VERSION` differ.
+Catalog charts name no version either. Argo CD renders them from git, where nothing can
+be stamped, so the cp operator passes the image tag to every chart as
+`global.ccluster.imageTag`, from its `--catalog-image-tag`. The packaged cp chart sets
+that flag next to `--catalog-revision`. `compute_deployment` pulls `ccluster-compute-ssh`
+and `gateway_istio` pulls `ccluster-bearer-authz` at that tag.
 
 - Every merge to `main` runs `main.yml`, publishing every image as `:<sha>` and
   `:<next>-dev.<N>`, the charts as `<next>-dev.<N>` and `ccluster-py==<next>.dev<N>`, the
   same version in PEP 440 spelling. `next` is the committed version with its patch
   incremented and `N` is `git rev-list --count <sha>`: a hash would sort as text, PEP 440
   has no room for one and PyPI rejects local versions. The packaged chart points at the
-  image hash and catalog commit. `main` is squash-merged and linear, so `N` grows with
+  image hash and catalog commit, and passes the hash to catalog charts as their image
+  tag. `main` is squash-merged and linear, so `N` grows with
   every merge and names one commit. After a release candidate `X.Y.Z-rc.K` the version is
   `X.Y.Z-rc.K.post.<N>`, which SemVer and PEP 440 both order between `rc.K` and `rc.K+1`.
   The `publish` and `python` jobs check out the full history, and `helm-package-*`,

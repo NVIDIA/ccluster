@@ -70,13 +70,17 @@ func renderChart(t *testing.T, helm, chart string, valueFiles ...string) []map[s
 	}
 }
 
-// helmTemplate runs helm template on chart with the values files, later files winning,
-// and returns its output. A failed render's error carries helm's message.
+// helmTemplate runs helm template on chart with the image tag the cp operator sets on
+// every chart, then the values files, later files winning, and returns its output. A
+// failed render's error carries helm's message.
 func helmTemplate(t *testing.T, helm, chart string, valueFiles ...string) ([]byte, error) {
 	t.Helper()
-	args := append(make([]string, 0, 5+2*len(valueFiles)),
+	// A values file rather than --set-string, which would beat a caller's file that clears it.
+	operator := writeValues(t, `global: {ccluster: {imageTag: ci}}`)
+	files := append([]string{operator}, valueFiles...)
+	args := append(make([]string, 0, 5+2*len(files)),
 		"template", "ci", chartDir(t, helm, chart), "--namespace", "ccluster-ci")
-	for _, file := range valueFiles {
+	for _, file := range files {
 		args = append(args, "--values", file)
 	}
 	out, err := exec.CommandContext(t.Context(), helm, args...).Output()

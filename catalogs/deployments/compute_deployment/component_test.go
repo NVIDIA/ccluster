@@ -6,40 +6,12 @@ SPDX-License-Identifier: Apache-2.0
 package computedeployment
 
 import (
-	"os"
 	"slices"
 	"strings"
 	"testing"
 
-	"sigs.k8s.io/yaml"
-
 	"github.com/NVIDIA/ccluster/catalogs/deployments/deploymentstest"
 )
-
-// Catalogs are read from git at a revision, so the default launcher tag cannot be stamped
-// at release time like the operator images. The release PR writes it next to VERSION
-// instead, and this test fails the PR when the two disagree.
-func TestDefaultLauncherMatchesVersion(t *testing.T) {
-	version, err := os.ReadFile("../../../VERSION")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile("values.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var values struct {
-		SSHInjectorImage string `json:"sshInjectorImage"`
-	}
-	if err := yaml.Unmarshal(raw, &values); err != nil {
-		t.Fatal(err)
-	}
-	want := "ghcr.io/nvidia/ccluster-compute-ssh:" + strings.TrimSpace(string(version))
-	if values.SSHInjectorImage != want {
-		t.Fatalf("values.yaml sshInjectorImage is %q, want %q (the tag must equal VERSION)",
-			values.SSHInjectorImage, want)
-	}
-}
 
 func TestValidateSSHInjectorImage(t *testing.T) {
 	empty := ""

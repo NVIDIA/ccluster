@@ -5,35 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 package gatewayistio
 
-import (
-	"os"
-	"strings"
-	"testing"
-
-	"sigs.k8s.io/yaml"
-)
-
-// Catalogs are read from git at a revision, so the default bearer-authz tag cannot be
-// stamped at release time like the operator images. The release PR writes it next to
-// VERSION instead, and this test fails the PR when the two disagree.
-func TestDefaultBearerAuthzImageMatchesVersion(t *testing.T) {
-	version, err := os.ReadFile("../../../VERSION")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile("values.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var values Values
-	if err := yaml.UnmarshalStrict(raw, &values); err != nil {
-		t.Fatal(err)
-	}
-	want := "ghcr.io/nvidia/ccluster-bearer-authz:" + strings.TrimSpace(string(version))
-	if values.BearerAuthz == nil || values.BearerAuthz.Image == nil || *values.BearerAuthz.Image != want {
-		t.Fatalf("values.yaml bearerAuthz.image is not %q (the tag must equal VERSION)", want)
-	}
-}
+import "testing"
 
 func TestValidateBearerAuthzImage(t *testing.T) {
 	empty := ""

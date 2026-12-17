@@ -703,7 +703,7 @@ func TestUnmodelledSourceFieldsAreVisible(t *testing.T) {
 	}{
 		{name: "a source field", patch: `{"chart":"keda"}`},
 		{name: "a helm field", patch: `{"helm":{"valueFiles":["values-prod.yaml"]}}`},
-		{name: "a helm parameter", patch: `{"helm":{"parameters":[{"name":"x","value":"y"}]}}`},
+		{name: "a helm file parameter", patch: `{"helm":{"fileParameters":[{"name":"x","path":"y"}]}}`},
 	}
 
 	for _, test := range tests {
@@ -816,7 +816,7 @@ func TestZeroValuedUnmodelledFieldsAreIgnored(t *testing.T) {
 func TestModelledSourceFieldsStayOutOfUnmodelled(t *testing.T) {
 	set := componentSetWith("a")
 	set.Spec.Components[0].Values = &apiextensionsv1.JSON{Raw: []byte(`{"replicaCount":3}`)}
-	desired := (&CCLComponentSetReconciler{}).applicationSpec(set, set.Spec.Components[0])
+	desired := (&CCLComponentSetReconciler{CatalogImageTag: releaseImageTag}).applicationSpec(set, set.Spec.Components[0])
 
 	roundTripped := decodeSource(t, desired.Source, `{}`)
 	if roundTripped.Unmodelled != nil {

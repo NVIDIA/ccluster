@@ -264,17 +264,21 @@ directory puts a contract change in one diff. `compute_deployment/compute-ssh/` 
 - The chart's `.helmignore` lists the subdirectory, so nothing in it reaches `.Files`
   or a chart archive.
 - The shared Dockerfile builds the image, and it is published with the operator images.
-  The chart's default tag is the root `VERSION`; see
+- The chart takes the image's tag from `global.ccluster.imageTag`, which the cp operator
+  sets on every chart ([DESIGN.md §4](../DESIGN.md#4-cclcomponentset--an-ordered-bundle-of-charts)),
+  and fails to render without it unless the image is set in its values. See
   [Build and release contracts](build-and-release.md).
-- Between releases, the chart's default image is the binary at `VERSION`, while a dev
-  chart renders the catalog at its own commit. A change to the contract must keep the
-  chart working with that image until the next release. To try an unreleased image, set
-  the chart's image value (`sshInjectorImage` for `compute_deployment`,
-  `bearerAuthz.image` for `gateway_istio`) to the `:<sha>` image `main.yml` pushed for
-  that commit.
-- A new image has no tag at `VERSION` until the release after it merges, so until then
-  the chart's default does not pull and the image value must be set. For `gateway_istio`
-  a missing bearer-authz image makes the Gateway deny every request.
+- `make deploy-cp` and `make run-cp` pass `CATALOG_IMAGE_TAG`, by default the last
+  release in `VERSION`, while `CATALOG_REVISION` defaults to `main`. A change to the
+  contract must keep the chart working with that image until the next release. To run
+  a changed launcher on kind, `make load-compute-ssh` and deploy with
+  `CATALOG_IMAGE_TAG=<IMG_TAG>`; on another cluster, use the `<sha12>` that `main.yml`
+  pushed for a merged commit, or set the chart's image value (`sshInjectorImage` for
+  `compute_deployment`, `bearerAuthz.image` for `gateway_istio`).
+- A new image has no tag at the last release until the release after it merges. Until
+  then, deploy with `CATALOG_IMAGE_TAG` set to a merged commit's `<sha12>`. With the
+  default, `gateway_istio`'s bearer-authz cannot pull and the Gateway answers every
+  request with 503.
 
 ## Python generation
 
@@ -491,7 +495,8 @@ intentionally absent. The operator looks for Argo CD in its own namespace unless
 `make run-cp` has no namespace of its own and uses `ARGOCD_NAMESPACE`, or `argocd`. The operator must tolerate the Application CRD being absent at
 startup. Argo CD clones `CATALOG_REPO_URL` itself; a private fork of the catalog requires credentials,
 provided through `GITHUB_TOKEN` to `make deploy-cp`. Missing credentials surface as
-Application comparison errors. Use `CATALOG_REVISION` to select the catalog commit or tag.
+Application comparison errors. Use `CATALOG_REVISION` to select the catalog commit or tag,
+and `CATALOG_IMAGE_TAG` for the tag of the images its charts run.
 
 ### Infra-plane access
 
