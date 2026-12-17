@@ -21,8 +21,6 @@
 - **Breaking:** `inference_deployment` and `dynamo_deployment` depend on
   `catalogs/deployments/edge` through `file://../edge`. Argo CD builds the dependency
   itself; rendering a chart with Helm directly needs `helm dependency build` first.
-- `inference_deployment` renders its DestinationRule only when `sessionAffinity` is set;
-  without it, the DestinationRule had no traffic policy and changed no routing.
 - **Breaking:** The certificate counts toward the component's health. The charts render
   the Certificate themselves, where cert-manager used to create it for the Ingress, so an
   `inference_deployment` or `dynamo_deployment` is `Progressing` until its certificate is

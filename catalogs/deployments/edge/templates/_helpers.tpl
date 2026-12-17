@@ -13,16 +13,12 @@ the implementation's, so an including chart never names one.
 */ -}}
 
 {{/* Every object that serves the deployment through the shared Gateway: the listener and
-     its route, the bearer token Secret, and what the implementation needs beyond them.
-     A chart renders them all from one template, so it cannot leave one out. */}}
+     its route, and the bearer token Secret. A chart renders them all from one template,
+     so it cannot leave one out. */}}
 {{- define "edge.objects" -}}
 {{ include "edge.listener" . }}
 ---
 {{ include "edge.bearerTokenSecret" . }}
-{{- with include (printf "edge.%s.objects" (include "edge.gatewayImplementation" .)) . }}
----
-{{ . }}
-{{- end }}
 {{- end -}}
 
 {{/* The host the deployment serves: deploymentUrl, or <name>.gateway.<domain>, under the
@@ -51,4 +47,10 @@ the implementation's, so an including chart never names one.
      reports for the Service while it has no endpoints. */}}
 {{- define "edge.activationQuery" -}}
 {{- include (printf "edge.%s.activationQuery" (include "edge.gatewayImplementation" .)) . -}}
+{{- end -}}
+
+{{/* The objects that route requests carrying the same X-Session-Id header to the same
+     pod when sessionAffinity is set. */}}
+{{- define "edge.sessionAffinity" -}}
+{{- include (printf "edge.%s.sessionAffinity" (include "edge.gatewayImplementation" .)) . -}}
 {{- end -}}

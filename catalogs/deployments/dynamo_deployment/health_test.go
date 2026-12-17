@@ -27,6 +27,7 @@ const (
 	graphKey = "DynamoGraphDeployment/llm"
 
 	crashLoopBackOff = "CrashLoopBackOff"
+	podsNotReady     = "PodsNotReady"
 )
 
 func TestHealth(t *testing.T) {
@@ -108,7 +109,7 @@ func TestHealth(t *testing.T) {
 				graphKey: dgd(4, 4, "pending", "pods_not_ready", "frontend: 1/0 ready"),
 			}},
 			wantHealth: v1alpha1.ComponentHealthProgressing,
-			wantReason: "PodsNotReady",
+			wantReason: podsNotReady,
 		},
 		{
 			name:      "pending while Argo CD, which leaves the graph out, reports Healthy",
@@ -129,7 +130,7 @@ func TestHealth(t *testing.T) {
 				graphKey: dgd(2, 2, "failed", "pods_not_ready", "frontend: 0/1 ready"),
 			}},
 			wantHealth: v1alpha1.ComponentHealthDegraded,
-			wantReason: "PodsNotReady",
+			wantReason: podsNotReady,
 		},
 		{
 			name:      "the operator has not seen the current spec",
@@ -228,7 +229,7 @@ func TestHealth(t *testing.T) {
 				graphKey: dgd(2, 0, "failed", "pods_not_ready", ""),
 			}},
 			wantHealth: v1alpha1.ComponentHealthDegraded,
-			wantReason: "PodsNotReady",
+			wantReason: podsNotReady,
 		},
 		{
 			name:        "a graph gone since the tree was cached keeps the default health",

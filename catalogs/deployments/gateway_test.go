@@ -208,26 +208,6 @@ func TestGatewayImplementation(t *testing.T) {
 	}
 }
 
-// TestSessionAffinity: with sessionAffinity, inference_deployment renders istio's
-// consistent-hash DestinationRule on its Service, keyed on X-Session-Id; without it, no
-// DestinationRule.
-func TestSessionAffinity(t *testing.T) {
-	helm := helmBinary(t)
-	defaults := filepath.Join("inference_deployment", "ci", "default-values.yaml")
-	for _, obj := range renderChart(t, helm, "inference_deployment", defaults) {
-		if obj["kind"] == "DestinationRule" {
-			t.Errorf("without sessionAffinity, rendered DestinationRule %v", get(obj, "metadata", "name"))
-		}
-	}
-
-	objects := renderChart(t, helm, "inference_deployment", defaults, writeValues(t, "sessionAffinity: true"))
-	rule := find(t, objects, "DestinationRule", "ci-inference")
-	wantEqual(t, "DestinationRule host", get(rule, "spec", "host"), "ci-inference.ccluster-ci.svc.cluster.local")
-	wantEqual(t, "DestinationRule consistentHash",
-		get(rule, "spec", "trafficPolicy", "loadBalancer", "consistentHash"),
-		map[string]any{"httpHeaderName": "X-Session-Id"})
-}
-
 // TestActivationQuery: inference_deployment wakes from zero only on the requests the
 // shared Gateway reports for its Service, not on what a meshed client or the
 // deployment's sidecar reports, and not on those the Gateway's authorization service

@@ -34,10 +34,10 @@ sum(
 )
 {{- end -}}
 
-{{/* What istiod needs beyond the common objects: with sessionAffinity, a consistent-hash
-     DestinationRule on the Service. Argo CD prunes it when sessionAffinity is unset. */}}
-{{- define "edge.istio.objects" -}}
-{{- if .Values.sessionAffinity }}
+{{/* A DestinationRule on the Service, with a consistent-hash policy only under
+     sessionAffinity. It is always rendered, so toggling sessionAffinity changes only this
+     policy; without one it changes no routing. */}}
+{{- define "edge.istio.sessionAffinity" -}}
 apiVersion: networking.istio.io/v1
 kind: DestinationRule
 metadata:
@@ -47,6 +47,7 @@ metadata:
     platform.centml.ai/deployment-id: "{{ .Values.deploymentId }}"
 spec:
   host: {{ .Values.name }}.{{ .Release.Namespace }}.svc.cluster.local
+  {{- if .Values.sessionAffinity }}
   trafficPolicy:
     loadBalancer:
       # Pin locality LB to off so the consistent-hash invariant stays
