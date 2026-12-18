@@ -212,7 +212,9 @@ func TestGatewayImplementation(t *testing.T) {
 // shared Gateway reports for its Service, not on what a meshed client or the
 // deployment's sidecar reports, and not on those the Gateway's authorization service
 // denied (response flag UAEX), or a client without the bearer token could keep the
-// deployment running.
+// deployment running. It also wakes on a series that appeared within the window, which
+// rate() misses, but only on a Gateway pod with history in Prometheus or younger than
+// the window (NVIDIA/ccluster#401).
 func TestActivationQuery(t *testing.T) {
 	helm := helmBinary(t)
 	objects := renderChart(t, helm, "inference_deployment",
@@ -232,10 +234,23 @@ func TestActivationQuery(t *testing.T) {
 			`destination_service_namespace="ccluster-ci"`,
 			`destination_service_name="ci-inference"`,
 			`response_flags!~".*UAEX.*"`,
+			`[300s]`,
+			`unless istio_requests_total{`,
+			`offset 300s)`,
+			`and on(pod)`,
+			`envoy_server_uptime{namespace="gateway-system"} < 300`,
+			`envoy_server_uptime{namespace="gateway-system"} offset 300s`,
 		} {
 			if !strings.Contains(query, want) {
 				t.Errorf("activation query %q does not contain %s", query, want)
 			}
+		}
+		// A denied request also creates a series, so the new-series term must filter
+		// UAEX as the rate term does.
+		if selectors, filtered := strings.Count(query, `istio_requests_total{`),
+			strings.Count(query, `response_flags!~".*UAEX.*"`); selectors != filtered {
+			t.Errorf("activation query %q has %d istio_requests_total selectors but %d UAEX filters",
+				query, selectors, filtered)
 		}
 		return
 	}
