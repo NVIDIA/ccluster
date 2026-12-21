@@ -1179,7 +1179,7 @@ and registers one per chart in `healthregistry.Get()`. `TestGet` holds it to
 - A Pod whose owner Argo CD reports `Healthy` does neither. A ReplicaSet keeps an evicted
   Pod until garbage collection, and Argo CD reports that Pod `Degraded`.
 
-Four charts have their own:
+Five charts have their own:
 - **`job_deployment`:** `Healthy` while a Pod runs, `Succeeded` or `Failed` once the Job
   finishes. A failed Pod the Job retries is not a failed job.
 - **`inference_deployment`:** the default, and a hostname conflict, below.
@@ -1196,6 +1196,17 @@ Four charts have their own:
   the next component while the graph still runs the previous spec's Pods.
 - **`compute_deployment`:** names the wait for the SSH Service's load balancer address
   `LoadBalancerPending`.
+- **`kube_prometheus_stack`:** also reads each Alertmanager it renders. Argo CD has a
+  health check for `Prometheus` but none for `Alertmanager`. An Alertmanager that
+  prometheus-operator cannot reconcile gets no StatefulSet on a first install, and keeps
+  the previous one on an update, so nothing else shows the failure. `Reconciled=False`
+  reads `Degraded` with the condition's reason and message. Until both `Reconciled` and
+  `Available` are `True`, it reads `Progressing` with the reason and message of one that is
+  not, because `Available=False` is also the state of every install and Pod restart until
+  the Pod is ready. A missing condition, or one written before the latest spec change, also
+  reads `Progressing`. A Pod that fails still makes the component `Degraded` through the
+  default, because the StatefulSet and its Pods are in the tree. The worse of that and the
+  default wins.
 
 `inference_deployment` and `dynamo_deployment` render their host's Certificate themselves,
 so it counts in the aggregate: the component stays `Progressing` until cert-manager issues
@@ -1223,7 +1234,7 @@ cluster:
   init containers first, which is where `OOMKilled` shows. It reads that Pod's events only when the Pod says
   neither, such as `FailedMount` for one stuck in `ContainerCreating`.
 - `job_deployment` reads a failed Job for the reason Kubernetes gave up.
-- `dynamo_deployment` reads its graph.
+- `dynamo_deployment` reads its graph, and `kube_prometheus_stack` its Alertmanager.
 - `inference_deployment` and `dynamo_deployment` read their ListenerSet, unless the
   component is already `Degraded`, `Failed` or `Unknown`, which a conflict cannot worsen.
 
@@ -1342,12 +1353,12 @@ runs one worker (§3).
   which another namespace's listener may route to its own backend, is checked against the
   port-443 owner's token. Owning a host per port needs that port in the check request.
 - **More health functions.** Every chart but `job_deployment`, `inference_deployment`,
-  `dynamo_deployment` and `compute_deployment` is judged by `catalogs.DefaultHealth` (§7).
-  Not judged yet: an Argo Rollouts canary's phase, image pulls in progress, scale to zero
-  (a deployment paused with `deploymentPaused` reports `Healthy`; see
-  `docs/development.md`), and a PVC of a `WaitForFirstConsumer` class, which stays
-  `Progressing` until a workload mounts it and would hold anything after it in the same
-  set. No health is aggregated across components.
+  `dynamo_deployment`, `compute_deployment` and `kube_prometheus_stack` is judged by
+  `catalogs.DefaultHealth` (§7). Not judged yet: an Argo Rollouts canary's phase, image
+  pulls in progress, scale to zero (a deployment paused with `deploymentPaused` reports
+  `Healthy`; see `docs/development.md`), and a PVC of a `WaitForFirstConsumer` class, which
+  stays `Progressing` until a workload mounts it and would hold anything after it in the
+  same set. No health is aggregated across components.
 - **Test coverage.** `internal/controller/cp` has substantial envtest suites, but they invoke
   `Reconcile` directly rather than running the controllers in the test manager, so the
   watches and map functions are exercised only as plain functions. `test/e2e` splits into a
