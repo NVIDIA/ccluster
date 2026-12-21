@@ -44,8 +44,9 @@ func (r *reader) Events(context.Context, catalogs.ResourceRef) ([]corev1.Event, 
 
 // The health Argo CD reports for a resource, as catalogs.ObservedResource.Health holds it.
 const (
-	healthy  = string(v1alpha1.ComponentHealthHealthy)
-	degraded = string(v1alpha1.ComponentHealthDegraded)
+	healthy     = string(v1alpha1.ComponentHealthHealthy)
+	progressing = string(v1alpha1.ComponentHealthProgressing)
+	degraded    = string(v1alpha1.ComponentHealthDegraded)
 )
 
 const (
@@ -55,6 +56,9 @@ const (
 	reconciledGeneration = 2
 
 	waitingMessage = "waiting for prometheus-operator"
+
+	// crashLoopBackOff is kubectl's STATUS for a Pod that crash-loops, as the tree holds it.
+	crashLoopBackOff = "CrashLoopBackOff"
 )
 
 // condition is one prometheus-operator condition for reconciledGeneration, as the
@@ -97,7 +101,23 @@ func TestHealth(t *testing.T) {
 			Name: "prometheus-op-kube-prometh-operator-0", UID: "pod1"},
 		Parents: []catalogs.ResourceRef{{Group: "apps", Kind: "ReplicaSet", Name: "prometheus-op-kube-prometh-operator-1"}},
 		Health:  degraded,
-		Info:    map[string]string{catalogs.InfoStatusReason: "CrashLoopBackOff"},
+		Info:    map[string]string{catalogs.InfoStatusReason: crashLoopBackOff},
+	}
+	// The chart's one Alertmanager replica, crash-looping under its StatefulSet, which Argo
+	// CD keeps Progressing while it waits for the Pod.
+	statefulSet := catalogs.ObservedResource{
+		ResourceRef: catalogs.ResourceRef{Group: "apps", Version: "v1", Kind: "StatefulSet",
+			Namespace: PrometheusNamespace, Name: "alertmanager-prometheus-op-kube-prometh-alertmanager", UID: "s1"},
+		Health:        progressing,
+		HealthMessage: "Waiting for 1 pods to be ready...",
+	}
+	crashingAlertmanagerPod := catalogs.ObservedResource{
+		ResourceRef: catalogs.ResourceRef{Version: "v1", Kind: "Pod", Namespace: PrometheusNamespace,
+			Name: "alertmanager-prometheus-op-kube-prometh-alertmanager-0", UID: "pod2"},
+		Parents:       []catalogs.ResourceRef{statefulSet.ResourceRef},
+		Health:        degraded,
+		HealthMessage: "back-off 40s restarting failed container=alertmanager",
+		Info:          map[string]string{catalogs.InfoStatusReason: crashLoopBackOff},
 	}
 	ownedAlertmanager := alertmanager
 	ownedAlertmanager.Parents = []catalogs.ResourceRef{{Group: "example.com", Kind: "Owner", Name: "o"}}
@@ -107,6 +127,11 @@ func TestHealth(t *testing.T) {
 	reconcileFailed := condition(conditionReconciled, conditionFalse, "ReconciliationFailed",
 		`provision alertmanager configuration: failed to initialize from secret: undefined receiver "null" used in route`)
 	statefulSetNotFound := condition(conditionAvailable, conditionFalse, "StatefulSetNotFound", "")
+	// prometheus-operator's message for a Pod that is not ready is the message of its first
+	// False condition.
+	noPodReady := condition(conditionAvailable, conditionFalse, "NoPodReady",
+		"pod alertmanager-prometheus-op-kube-prometh-alertmanager-0: "+
+			"containers with unready status: [alertmanager config-reloader]")
 	reconciledOK := condition(conditionReconciled, conditionTrue, "", "")
 	availableOK := condition(conditionAvailable, conditionTrue, "", "")
 
@@ -149,15 +174,38 @@ func TestHealth(t *testing.T) {
 			wantReads:   1,
 		},
 		{
-			name:      "reconciled, but no Pod is running",
+			name:      "reconciled, before the operator sees the StatefulSet it created",
 			aggregate: healthy,
 			resources: catalogs.ObservedResources{alertmanager},
 			reader: &reader{objects: map[string]map[string]any{
 				alertmanagerKey: alertmanagerAt(2, reconciledOK, statefulSetNotFound)}},
-			wantHealth:  v1alpha1.ComponentHealthDegraded,
+			wantHealth:  v1alpha1.ComponentHealthProgressing,
 			wantReason:  "StatefulSetNotFound",
 			wantMessage: "Available is False",
 			wantReads:   1,
+		},
+		{
+			name:      "reconciled, while the Pod starts",
+			aggregate: healthy,
+			resources: catalogs.ObservedResources{alertmanager},
+			reader: &reader{objects: map[string]map[string]any{
+				alertmanagerKey: alertmanagerAt(2, reconciledOK, noPodReady)}},
+			wantHealth:  v1alpha1.ComponentHealthProgressing,
+			wantReason:  "NoPodReady",
+			wantMessage: "containers with unready status: [alertmanager config-reloader]",
+			wantReads:   1,
+		},
+		{
+			name:      "reconciled, with the Pod crash-looping: Degraded through DefaultHealth",
+			aggregate: progressing,
+			resources: catalogs.ObservedResources{alertmanager, statefulSet, crashingAlertmanagerPod},
+			reader: &reader{objects: map[string]map[string]any{
+				alertmanagerKey: alertmanagerAt(2, reconciledOK, noPodReady)}},
+			wantHealth:  v1alpha1.ComponentHealthDegraded,
+			wantReason:  crashLoopBackOff,
+			wantMessage: "back-off 40s restarting failed container=alertmanager",
+			// The Pod is read for its reason, then the Alertmanager.
+			wantReads: 2,
 		},
 		{
 			name:      "some Pods not ready",
@@ -236,7 +284,7 @@ func TestHealth(t *testing.T) {
 			reader: &reader{objects: map[string]map[string]any{
 				alertmanagerKey: alertmanagerAt(2, reconcileFailed, statefulSetNotFound)}},
 			wantHealth: v1alpha1.ComponentHealthDegraded,
-			wantReason: "CrashLoopBackOff",
+			wantReason: crashLoopBackOff,
 			// The Pod is read for its reason, then the Alertmanager.
 			wantReads: 2,
 		},

@@ -1197,12 +1197,16 @@ Five charts have their own:
 - **`compute_deployment`:** names the wait for the SSH Service's load balancer address
   `LoadBalancerPending`.
 - **`kube_prometheus_stack`:** also reads each Alertmanager it renders. Argo CD has a
-  health check for `Prometheus` but none for `Alertmanager`, and an Alertmanager that
-  prometheus-operator cannot reconcile never gets a StatefulSet, so nothing else shows the
-  failure. `Reconciled=False` or `Available=False` reads `Degraded` with the condition's
-  reason and message; a condition older than `metadata.generation`, a missing one,
-  `Available=Degraded` or `Unknown` reads `Progressing`. The worse of that and the default
-  wins.
+  health check for `Prometheus` but none for `Alertmanager`. An Alertmanager that
+  prometheus-operator cannot reconcile gets no StatefulSet on a first install, and keeps
+  the previous one on an update, so nothing else shows the failure. `Reconciled=False`
+  reads `Degraded` with the condition's reason and message. Until both `Reconciled` and
+  `Available` are `True`, it reads `Progressing` with the reason and message of one that is
+  not, because `Available=False` is also the state of every install and Pod restart until
+  the Pod is ready. A missing condition, or one written before the latest spec change, also
+  reads `Progressing`. A Pod that fails still makes the component `Degraded` through the
+  default, because the StatefulSet and its Pods are in the tree. The worse of that and the
+  default wins.
 
 `inference_deployment` and `dynamo_deployment` render their host's Certificate themselves,
 so it counts in the aggregate: the component stays `Progressing` until cert-manager issues
