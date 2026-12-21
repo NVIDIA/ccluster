@@ -23,6 +23,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/client-go/kubernetes"
@@ -302,9 +303,8 @@ func (c *Client) IsComponentSetFinished(ctx context.Context, name string) (bool,
 	return ComponentSetFinished(componentSet), nil
 }
 
-// ComponentSetFinished reports whether componentSet's current generation is applied and
-// reported converged. It returns false during deletion or unless validation, Application
-// writes and rollout completion are confirmed for this generation.
+// ComponentSetFinished reports whether the operator has marked RolloutReady True
+// for this generation. A deleting set or one without a current verdict is unfinished.
 //
 // It makes no API call, so a program that already holds the object, from an informer's
 // cache or a list, can check it directly.
@@ -315,19 +315,9 @@ func ComponentSetFinished(componentSet *cclusternvidiacomv1alpha1.CCLComponentSe
 		return false
 	}
 
-	conditions := ComponentSetCurrentConditions(componentSet)
-	expected := map[string]metav1.ConditionStatus{
-		cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated:         metav1.ConditionTrue,
-		cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied: metav1.ConditionTrue,
-		cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing:       metav1.ConditionFalse,
-	}
-	for conditionType, status := range expected {
-		condition, ok := conditions[conditionType]
-		if !ok || condition.Status != status {
-			return false
-		}
-	}
-	return true
+	ready := meta.FindStatusCondition(componentSet.Status.Conditions,
+		cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady)
+	return ready != nil && ready.ObservedGeneration == componentSet.Generation && ready.Status == metav1.ConditionTrue
 }
 
 // DeleteComponentSet removes the CCLComponentSet called name.
@@ -362,10 +352,9 @@ func (c *Client) ListComponentSets(
 // ComponentSetCurrentConditions returns the conditions computed from the set's current
 // generation, keyed by type.
 //
-// The operator stamps the generation only on the conditions it writes, so after a failed
-// validation or apply the other types keep an older observedGeneration. Those are
-// dropped; what remains is what the operator concluded about the spec as it now stands,
-// and the reason and message behind it.
+// A generation can span several reconciliations. Failed validation leaves
+// ComponentsApplied untouched, so an earlier result for the same generation
+// can still appear here. Use RolloutReady for the overall rollout status.
 func ComponentSetCurrentConditions(
 	componentSet *cclusternvidiacomv1alpha1.CCLComponentSet,
 ) map[string]metav1.Condition {

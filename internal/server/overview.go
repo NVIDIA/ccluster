@@ -72,7 +72,7 @@ type InfraPlaneRow struct {
 	Created              time.Time  `json:"created"`
 }
 
-// SetStatus is a component set's status on the page, judged by componentSetStatus.
+// SetStatus is a component set's status on the page, reported by the control-plane operator.
 type SetStatus string
 
 const (
@@ -208,59 +208,30 @@ func componentSetRow(set *cclusternvidiacomv1alpha1.CCLComponentSet) ComponentSe
 	row := ComponentSetRow{
 		Namespace:   set.Namespace,
 		Name:        set.Name,
-		Status:      componentSetStatus(set),
+		Status:      SetStatusRollingOut,
 		Applied:     conditionOf(current, cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied),
 		Progressing: conditionOf(current, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing),
 		Components:  componentRows(set),
 		Created:     set.CreationTimestamp.UTC(),
 	}
-	switch row.Status {
-	case SetStatusFailed:
-		row.Message = failedCondition(set).Message
-	case SetStatusRollingOut:
-		if row.Progressing != nil {
-			row.Message = row.Progressing.Message
+	// Deletion can precede the finalizer's first status update. Ignore any
+	// previous verdict and show the teardown message once it arrives.
+	ready := current[cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady]
+	switch {
+	case ready.Status == metav1.ConditionFalse && ready.Reason == cclusternvidiacomv1alpha1.CCLComponentSetReasonTerminating:
+		row.Status = SetStatusTerminating
+		row.Message = ready.Message
+	case set.DeletionTimestamp != nil:
+		row.Status = SetStatusTerminating
+	case ready.Status == metav1.ConditionTrue:
+		row.Status = SetStatusFinished
+	case ready.Status == metav1.ConditionFalse:
+		if ready.Reason == cclusternvidiacomv1alpha1.CCLComponentSetReasonActionRequired {
+			row.Status = SetStatusFailed
 		}
+		row.Message = ready.Message
 	}
 	return row
-}
-
-// componentSetStatus judges a set: Terminating while it is being deleted, else Finished
-// when cclclient.ComponentSetFinished says so, else Failed when the current generation
-// has a condition saying the rollout cannot go on by itself, else Rolling out.
-func componentSetStatus(set *cclusternvidiacomv1alpha1.CCLComponentSet) SetStatus {
-	switch {
-	case set.DeletionTimestamp != nil:
-		return SetStatusTerminating
-	case cclclient.ComponentSetFinished(set):
-		return SetStatusFinished
-	case failedCondition(set) != nil:
-		return SetStatusFailed
-	default:
-		return SetStatusRollingOut
-	}
-}
-
-// failedCondition returns the current condition that makes a set Failed: one saying the
-// rollout cannot go on until someone acts. That is Progressing with reason
-// WaveSyncFailed, or ComponentsApplied False because Argo CD's Application CRD is
-// missing or another set owns an Application. nil if none. A set waiting on an infra
-// plane (Validated False) or on a retried apply error is still rolling out: the operator
-// carries on by itself once the plane is available or the API server answers.
-func failedCondition(set *cclusternvidiacomv1alpha1.CCLComponentSet) *metav1.Condition {
-	current := cclclient.ComponentSetCurrentConditions(set)
-	if condition, ok := current[cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing]; ok &&
-		condition.Reason == cclusternvidiacomv1alpha1.CCLComponentSetReasonWaveSyncFailed {
-		return &condition
-	}
-	if condition, ok := current[cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied]; ok &&
-		condition.Status == metav1.ConditionFalse && slices.Contains([]string{
-		cclusternvidiacomv1alpha1.CCLComponentSetReasonApplicationCRDMissing,
-		cclusternvidiacomv1alpha1.CCLComponentSetReasonApplicationConflict,
-	}, condition.Reason) {
-		return &condition
-	}
-	return nil
 }
 
 // componentRows lists the set's components in rollout order with their reported health

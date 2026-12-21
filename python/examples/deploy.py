@@ -63,10 +63,15 @@ def wait_finished(client: CCLClient, name: str) -> None:
     def finished() -> bool:
         if client.is_component_set_finished(name=name):
             return True
-        conditions = component_set_current_conditions(client.get_component_set(name=name))
-        progressing = conditions.get("Progressing")
-        if progressing is not None:
-            print(f"  {progressing.reason}: {progressing.message}")
+        component_set = client.get_component_set(name=name)
+        conditions = component_set_current_conditions(component_set)
+        ready = conditions.get("RolloutReady")
+        if getattr(component_set.metadata, "deletionTimestamp", None) is not None and (
+            ready is None or ready.reason != "Terminating"
+        ):
+            print("  Terminating")
+        elif ready is not None:
+            print(f"  {ready.reason}: {ready.message}")
         return False
 
     wait_until(finished, f"component set {name}")

@@ -344,6 +344,14 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			return condition
 		}
 
+		expectRollout := func(set *cclusternvidiacomv1alpha1.CCLComponentSet, status metav1.ConditionStatus, reason string) {
+			GinkgoHelper()
+			ready := conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady)
+			Expect(ready.ObservedGeneration).To(Equal(set.Generation))
+			Expect(ready.Status).To(Equal(status))
+			Expect(ready.Reason).To(Equal(reason))
+		}
+
 		BeforeEach(func() {
 			reconciler = &CCLComponentSetReconciler{
 				Client:          k8sClient,
@@ -439,6 +447,42 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Expect(getApplication(firstComponent).Labels).To(HaveKeyWithValue(labelWave, "1"))
 			Expect(getApplication(secondComponent).Labels).To(HaveKeyWithValue(labelWave, "2"))
 		})
+
+		DescribeTable("should report a missing Application CRD and finish teardown",
+			func(missingErr error) {
+				createInfraPlane(planeA, true)
+				createComponentSet(components()[:1])
+				settle()
+				release(firstComponent)
+				set := reconcileAndGet()
+				expectRollout(set, metav1.ConditionTrue, cclusternvidiacomv1alpha1.CCLComponentSetReasonRolloutComplete)
+
+				By("simulating removal of the Application CRD after a successful rollout")
+				Expect(k8sClient.Delete(ctx, getApplication(firstComponent))).To(Succeed())
+				finishTeardown(firstComponent)
+				missing := *reconciler
+				missing.Client = &unavailableApplicationAPI{Client: k8sClient, err: missingErr}
+				_, err := missing.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Get(ctx, componentSetKey, set)).To(Succeed())
+				expectRollout(set, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonActionRequired)
+				applied := conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied)
+				Expect(applied.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonApplicationCRDMissing))
+				Expect(conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady).Message).To(Equal(applied.Message))
+
+				By("finishing teardown because no Application API remains")
+				Expect(k8sClient.Delete(ctx, set)).To(Succeed())
+				_, err = missing.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
+				Expect(err).NotTo(HaveOccurred())
+				Eventually(func() bool {
+					return apierrors.IsNotFound(k8sClient.Get(ctx, componentSetKey, set))
+				}).Should(BeTrue())
+			},
+			Entry("when discovery returns NoMatch", &apimeta.NoKindMatchError{
+				GroupKind: argocdv1alpha1.GroupVersion.WithKind("Application").GroupKind(),
+			}),
+			Entry("when a stale mapping returns NotFound", apierrors.NewNotFound(applicationsResource, "")),
+		)
 
 		It("should never withdraw a released component that becomes unhealthy", func() {
 			createInfraPlane(planeA, true)
@@ -826,6 +870,8 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Expect(conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing).Reason).
 				To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonRolloutComplete))
 
+			expectRollout(componentSet, metav1.ConditionTrue, "RolloutComplete")
+
 			By("moving the first component to a CCLInfraPlane that does not exist")
 			componentSet.Spec.Components[0].InfraPlaneRef.Name = "missing-plane"
 			Expect(k8sClient.Update(ctx, componentSet)).To(Succeed())
@@ -833,6 +879,7 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			componentSet = reconcileAndGet()
 			Expect(conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated).Reason).
 				To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonInfraPlaneNotFound))
+			expectRollout(componentSet, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonRollingOut)
 			Expect(componentSet.Status.ObservedGeneration).To(Equal(componentSet.Generation))
 			first := componentSet.Status.ComponentSyncStatuses[0]
 			Expect(first.Name).To(Equal(firstComponent))
@@ -1045,6 +1092,7 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			progressing := conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
 			Expect(progressing.Status).To(Equal(metav1.ConditionTrue),
 				"the rollout was reported complete with a removal outstanding")
+			expectRollout(componentSet, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonRollingOut)
 			Expect(progressing.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonComponentRemoving))
 			Expect(progressing.Message).To(ContainSubstring(appKey(firstComponent).Name))
 			Expect(componentSet.Status.ComponentSyncStatuses).To(HaveLen(3))
@@ -1243,6 +1291,10 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Expect(conditionOf(settle(), cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated).Status).
 				To(Equal(metav1.ConditionTrue))
 
+			release(firstComponent, secondComponent)
+			complete := reconcileAndGet()
+			expectRollout(complete, metav1.ConditionTrue, "RolloutComplete")
+
 			By("rotating the plane's credentials without letting its controller catch up")
 			infraPlane := &cclusternvidiacomv1alpha1.CCLInfraPlane{}
 			planeKey := types.NamespacedName{Name: planeA, Namespace: namespace}
@@ -1250,7 +1302,11 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			infraPlane.Spec.ClusterCredentialsRef.Name = planeA + "-rotated"
 			Expect(k8sClient.Update(ctx, infraPlane)).To(Succeed())
 
-			validated := conditionOf(reconcileAndGet(), cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated)
+			// The set itself did not change and its Applications are still healthy.
+			waiting := reconcileAndGet()
+			Expect(waiting.Generation).To(Equal(complete.Generation))
+			expectRollout(waiting, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonRollingOut)
+			validated := conditionOf(waiting, cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated)
 			Expect(validated.Status).To(Equal(metav1.ConditionFalse))
 			Expect(validated.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonInfraPlaneNotReady))
 			// Available still reads True here, and that is what kubectl prints, so the
@@ -1269,8 +1325,10 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			infraPlane.Status.ObservedGeneration = infraPlane.Generation
 			Expect(k8sClient.Status().Update(ctx, infraPlane)).To(Succeed())
 
-			Expect(conditionOf(reconcileAndGet(), cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated).Status).
+			recovered := reconcileAndGet()
+			Expect(conditionOf(recovered, cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated).Status).
 				To(Equal(metav1.ConditionTrue))
+			expectRollout(recovered, metav1.ConditionTrue, cclusternvidiacomv1alpha1.CCLComponentSetReasonRolloutComplete)
 		})
 
 		It("should report which component the rollout is waiting on", func() {
@@ -1439,7 +1497,9 @@ var _ = Describe("CCLComponentSet Controller", func() {
 				application.Status.OperationState.Phase = phase
 				application.Status.OperationState.Message = "waiting for PostSync hook"
 				Expect(k8sClient.Update(ctx, application)).To(Succeed())
-				progressing = conditionOf(reconcileAndGet(), cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
+				set := reconcileAndGet()
+				expectRollout(set, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonRollingOut)
+				progressing = conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
 				Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
 				Expect(progressing.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonWaveSyncing))
 				Expect(progressing.Message).To(ContainSubstring("waiting for PostSync hook"))
@@ -1470,17 +1530,23 @@ var _ = Describe("CCLComponentSet Controller", func() {
 				application.Status.OperationState.Phase = phase
 				application.Status.OperationState.Message = "PostSync hook failed"
 				Expect(k8sClient.Update(ctx, application)).To(Succeed())
-				progressing := conditionOf(reconcileAndGet(), cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
+				set := reconcileAndGet()
+				expectRollout(set, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonActionRequired)
+				Expect(conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady).Message).To(ContainSubstring("PostSync hook failed"))
+				progressing := conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
 				Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
 				Expect(progressing.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonWaveSyncFailed))
 				Expect(progressing.Message).To(ContainSubstring("PostSync hook failed"))
 				Expect(applicationExists(secondComponent)).To(BeFalse())
 			}
 
-			By("resuming after a successful retry")
+			By("clearing the blocker as soon as a retry is pending")
 			application := getApplication(firstComponent)
 			application.Operation = pendingOperation(application.Spec)
 			Expect(k8sClient.Update(ctx, application)).To(Succeed())
+			expectRollout(reconcileAndGet(), metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonRollingOut)
+
+			By("resuming after a successful retry")
 			reportCurrentComparison(firstComponent, "Healthy", "Synced")
 			reconcileAndGet()
 			Expect(applicationExists(secondComponent)).To(BeTrue())
@@ -1515,7 +1581,9 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			application = getApplication(firstComponent)
 			application.Operation = nil
 			Expect(k8sClient.Update(ctx, application)).To(Succeed())
-			Expect(conditionOf(reconcileAndGet(), cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing).Reason).
+			componentSet = reconcileAndGet()
+			expectRollout(componentSet, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonRollingOut)
+			Expect(conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing).Reason).
 				To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonWaveSyncing))
 			Expect(applicationExists(secondComponent)).To(BeFalse())
 
@@ -2139,6 +2207,8 @@ var _ = Describe("CCLComponentSet Controller", func() {
 
 				progressing := conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing)
 				Expect(progressing.Status).To(Equal(metav1.ConditionTrue))
+				expectRollout(set, metav1.ConditionFalse, "Terminating")
+				Expect(conditionOf(set, cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady).Message).To(Equal(progressing.Message))
 				Expect(progressing.Reason).To(Equal("Terminating"))
 				Expect(progressing.ObservedGeneration).To(Equal(set.Generation))
 				Expect(progressing.Message).To(ContainSubstring(appKey(component).Name))
@@ -2288,6 +2358,8 @@ var _ = Describe("CCLComponentSet Controller", func() {
 				Expect(progressing.Message).To(ContainSubstring(appKey(secondComponent).Name))
 				Expect(progressing.Message).To(ContainSubstring("2 remaining"))
 				Expect(progressing.Message).To(ContainSubstring(deleteErr.Error()))
+				ready := conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady)
+				Expect(ready.Message).To(Equal(progressing.Message))
 				Expect(terminating(secondComponent)).To(BeFalse())
 				Expect(terminating(firstComponent)).To(BeFalse())
 			},
@@ -2310,6 +2382,20 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			Eventually(func() bool {
 				return apierrors.IsNotFound(k8sClient.Get(ctx, componentSetKey, componentSet))
 			}).Should(BeTrue())
+		})
+
+		It("should retain the finalizer when listing Applications fails unexpectedly", func() {
+			createComponentSet(components()[:1])
+			set := settle()
+			Expect(k8sClient.Delete(ctx, set)).To(Succeed())
+
+			listErr := errors.New("Application list unavailable")
+			unavailable := *reconciler
+			unavailable.Client = &unavailableApplicationAPI{Client: k8sClient, err: listErr}
+			_, err := unavailable.Reconcile(ctx, reconcile.Request{NamespacedName: componentSetKey})
+			Expect(err).To(MatchError(listErr))
+			Expect(k8sClient.Get(ctx, componentSetKey, set)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(set, componentSetFinalizerName)).To(BeTrue())
 		})
 
 		It("should refuse to touch an Application owned by another CCLComponentSet", func() {
@@ -2339,6 +2425,9 @@ var _ = Describe("CCLComponentSet Controller", func() {
 			applied := conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied)
 			Expect(applied.Status).To(Equal(metav1.ConditionFalse))
 			Expect(applied.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLComponentSetReasonApplicationConflict))
+
+			expectRollout(componentSet, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLComponentSetReasonActionRequired)
+			Expect(conditionOf(componentSet, cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady).Message).To(Equal(applied.Message))
 
 			By("leaving the foreign Application untouched")
 			Expect(getApplication(firstComponent).Spec.Source.RepoURL).
@@ -2626,4 +2715,32 @@ func (c *staleApplicationList) List(ctx context.Context, list client.ObjectList,
 		return nil
 	}
 	return c.Client.List(ctx, list, opts...)
+}
+
+// unavailableApplicationAPI simulates losing the Application endpoint while keeping
+// CCLComponentSet and CCLInfraPlane reads and status writes available.
+type unavailableApplicationAPI struct {
+	client.Client
+	err error
+}
+
+func (c *unavailableApplicationAPI) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*argocdv1alpha1.ApplicationList); ok {
+		return c.err
+	}
+	return c.Client.List(ctx, list, opts...)
+}
+
+func (c *unavailableApplicationAPI) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*argocdv1alpha1.Application); ok {
+		return c.err
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+func (c *unavailableApplicationAPI) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	if _, ok := obj.(*argocdv1alpha1.Application); ok {
+		return c.err
+	}
+	return c.Client.Create(ctx, obj, opts...)
 }

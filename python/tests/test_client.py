@@ -611,6 +611,7 @@ VALIDATED = ("Validated", "True", "ComponentsAccepted")
 APPLIED = ("ComponentsApplied", "True", "ApplicationsCreated")
 SYNCING = ("Progressing", "True", "WaveSyncing")
 COMPLETE = ("Progressing", "False", "RolloutComplete")
+READY = ("RolloutReady", "True", "RolloutComplete")
 
 
 def test_current_conditions_key_by_type_and_keep_reason_and_message():
@@ -647,9 +648,9 @@ def test_current_conditions_are_empty_without_a_status():
     assert component_set_current_conditions(component_set) == {}
 
 
-def test_is_component_set_finished_is_true_once_progressing_is_false(fake):
+def test_is_component_set_finished_uses_the_operator_verdict(fake):
     c, dyn = make_client(fake)
-    dyn.component_set = component_set_body(VALIDATED, APPLIED, COMPLETE)
+    dyn.component_set = component_set_body(READY)
 
     assert c.is_component_set_finished(name="base") is True
     assert dyn.reads[-1] == (Kind.CCL_COMPONENT_SET.value, "base", "tenant")
@@ -658,9 +659,14 @@ def test_is_component_set_finished_is_true_once_progressing_is_false(fake):
 @pytest.mark.parametrize(
     "body",
     [
-        pytest.param(component_set_body(VALIDATED, APPLIED, SYNCING), id="syncing"),
+        pytest.param(component_set_body(VALIDATED, APPLIED, COMPLETE), id="missing-verdict"),
         pytest.param(
-            component_set_body(VALIDATED, APPLIED, COMPLETE, generation=2, observed_generation=1),
+            component_set_body(VALIDATED, APPLIED, COMPLETE, ("RolloutReady", "False", "RollingOut")),
+            id="still-rolling-out",
+        ),
+        pytest.param(component_set_body(("RolloutReady", "Unknown", "Pending")), id="unknown"),
+        pytest.param(
+            component_set_body(READY, generation=2, observed_generation=1),
             id="stale-status",
         ),
         pytest.param(
@@ -678,32 +684,18 @@ def test_is_component_set_finished_rejects_incomplete_status(fake, body):
     assert c.is_component_set_finished(name="base") is False
 
 
-@pytest.mark.parametrize("condition_type", ["Validated", "ComponentsApplied", "Progressing"])
-def test_is_component_set_finished_requires_current_conditions(fake, condition_type):
+def test_is_component_set_finished_rejects_stale_success(fake):
     c, dyn = make_client(fake)
-    body = component_set_body(VALIDATED, APPLIED, COMPLETE, generation=2, observed_generation=2)
-    for condition in body["status"]["conditions"]:
-        if condition["type"] == condition_type:
-            condition["observedGeneration"] = 1
+    body = component_set_body(VALIDATED, APPLIED, COMPLETE, READY, generation=2, observed_generation=2)
+    body["status"]["conditions"][-1]["observedGeneration"] = 1
     dyn.component_set = body
-
-    assert c.is_component_set_finished(name="base") is False
-
-
-@pytest.mark.parametrize("applied", [None, ("ComponentsApplied", "False", "ApplicationConflict")])
-def test_is_component_set_finished_requires_successful_application_writes(fake, applied):
-    c, dyn = make_client(fake)
-    conditions = [VALIDATED, COMPLETE]
-    if applied is not None:
-        conditions.append(applied)
-    dyn.component_set = component_set_body(*conditions)
 
     assert c.is_component_set_finished(name="base") is False
 
 
 def test_is_component_set_finished_is_false_during_teardown(fake):
     c, dyn = make_client(fake)
-    body = component_set_body(VALIDATED, APPLIED, COMPLETE)
+    body = component_set_body(READY)
     body["metadata"]["deletionTimestamp"] = "2026-09-17T10:00:00Z"
     body["metadata"]["finalizers"] = ["ccluster.nvidia.com/argocd-applications"]
     dyn.component_set = body

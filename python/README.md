@@ -152,15 +152,22 @@ client.delete_component_set(name="local-base")
 
 `apply_component_set` does not wait for rollout completion. Poll
 `is_component_set_finished` with a caller-defined timeout before deploying dependent sets.
-It reads once and requires `Validated=True`, `ComponentsApplied=True` and
-`Progressing=False` for the current generation. It returns `False` during deletion and
-raises `NotFoundError` for a missing set.
+It reads once and requires `RolloutReady=True` for the current generation. It returns
+`False` during deletion or when the condition is missing or stale, and raises
+`NotFoundError` for a missing set. Upgrade the control-plane operator before the client
+so it can publish this condition. On rollback, downgrade the client first. An older
+operator can leave a previous `RolloutReady=True` in place.
 
-`component_set_current_conditions` says why a set is not finished yet. It keys its
-conditions by type and drops the ones the operator computed from an older generation, so
-what is left is its verdict on the spec as it now stands — after a failed validation
-`ComponentsApplied` still carries the previous generation's. `get_component_set` and
-`get_infraplane` read one object and return it as its model, or raise `NotFoundError`;
+The reason is `RolloutComplete` on success, `RollingOut` while waiting or retrying,
+`ActionRequired` for a missing Application CRD, an ownership conflict or a terminal sync
+failure of the current spec, and `Terminating` during deletion.
+
+`component_set_current_conditions` returns conditions whose `observedGeneration`
+matches the set's generation, keyed by type. Check the `RolloutReady` reason and
+message to see what is holding up the rollout.
+
+`get_component_set` and `get_infraplane` read one object and return it as its model,
+or raise `NotFoundError`.
 `list_component_sets` and `list_infraplanes` return every one in the client's namespace.
 
 ```python
@@ -172,8 +179,10 @@ if not client.is_component_set_finished(name="local-base"):
         print(condition.type, condition.status.value, condition.reason, condition.message)
 ```
 
-A type is absent when the operator did not get far enough to write it: a set whose
-validation failed has no `ComponentsApplied` condition for this generation.
+The operator skips Application writes when validation fails. If an infra plane becomes
+unavailable without a change to the set's generation, the helper can still return
+`ComponentsApplied=True` from an earlier pass. The helper omits `ComponentsApplied`
+if the operator has yet to report it for this generation.
 
 `Progressing=False` means every Application matches the operator's current desired spec,
 Argo CD's latest comparison was of that spec and reports `Synced`, no operation for it is
@@ -194,8 +203,7 @@ finished, one at a time in reverse order; the reason is `ComponentRemoving` mean
 then uninstalls the set's charts in reverse order, one at a time, so the object stays in
 `Terminating` until the last one is gone; a missing set is not an error, and the referenced
 `CCLInfraPlane`s stay. `kubectl get cclcomponentset -n <namespace>` shows each set's
-`Progress` column, which carries the `Progressing` condition's reason, and when a deleted
-one has disappeared.
+`Rollout` column alongside the detailed `Progress` reason.
 [`examples/deploy.py`](examples/deploy.py) deploys an inference service the same way;
 [`examples/quickstart`](../examples/quickstart/) walks through both.
 
