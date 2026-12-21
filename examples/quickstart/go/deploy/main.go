@@ -220,8 +220,11 @@ func waitFinished(ctx context.Context, client *cclclient.Client, name string) er
 				return true, nil
 			}
 			conditions := cclclient.ComponentSetCurrentConditions(componentSet)
-			if progressing, ok := conditions[cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing]; ok {
-				fmt.Printf("  %s: %s\n", progressing.Reason, progressing.Message)
+			ready, ok := conditions[cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady]
+			if componentSet.DeletionTimestamp != nil && (!ok || ready.Reason != cclusternvidiacomv1alpha1.CCLComponentSetReasonTerminating) {
+				fmt.Println("  Terminating")
+			} else if ok {
+				fmt.Printf("  %s: %s\n", ready.Reason, ready.Message)
 			}
 			return false, nil
 		})

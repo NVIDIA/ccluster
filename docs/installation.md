@@ -350,6 +350,22 @@ ccluster get cs base -n tenant-a -o yaml
 `list -A` (`--all-namespaces`) lists across every control-plane namespace instead, with a
 `NAMESPACE` column, and so needs cluster-wide list permission on the CRDs.
 
+For component sets, `ROLLOUT` shows the reason on `RolloutReady`. Look for
+`RolloutComplete`, `RollingOut`, `ActionRequired` or `Terminating`. Run
+`ccluster get cs <name> -n <namespace>` to see the message behind a blocker.
+After a spec edit, `ccluster list` leaves this column blank until the operator reports
+on the new generation. During deletion it shows `Terminating` immediately. `kubectl get`
+prints the last stored reason, which can be stale after an edit or deletion.
+
+Upgrade the control-plane operator and its CRD before the Go and Python clients, CLI
+and dashboard. Until the operator publishes `RolloutReady` for the current generation,
+the clients cannot confirm completion.
+
+When rolling back, downgrade the clients, CLI and dashboard before the control-plane
+operator. Older operators can leave a previous `RolloutReady=True` in place even if
+validation later fails without a change to the component set's generation. Ignore that
+condition and the `ROLLOUT` column while running an older operator.
+
 ### Dashboard
 
 `ccluster server` shows the control plane in the browser: a read-only dashboard of its

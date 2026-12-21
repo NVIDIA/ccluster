@@ -390,6 +390,33 @@ func TestApplicationsCondition(t *testing.T) {
 	}
 }
 
+func TestRolloutReadyRequiresSuccessfulWrites(t *testing.T) {
+	// Even if every live Application is healthy, this pass may have failed to
+	// validate or apply. Report the failure's message instead of claiming success.
+	valid := metav1.Condition{Status: metav1.ConditionTrue}
+	complete := metav1.Condition{Status: metav1.ConditionFalse, Reason: "RolloutComplete"}
+	failed := func(reason string) metav1.Condition {
+		return metav1.Condition{Status: metav1.ConditionFalse, Reason: reason, Message: "blocked"}
+	}
+	for _, test := range []struct {
+		name               string
+		validated, applied metav1.Condition
+		want               string
+	}{
+		{"missing CRD", valid, failed("ApplicationCRDMissing"), "ActionRequired"},
+		{"ownership conflict", valid, failed("ApplicationConflict"), "ActionRequired"},
+		{"transient apply error", valid, failed("ApplicationFailed"), "RollingOut"},
+		{"waiting for a plane", failed("InfraPlaneNotReady"), metav1.Condition{}, "RollingOut"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := rolloutReady(test.validated, test.applied, complete)
+			if got.Status != metav1.ConditionFalse || got.Reason != test.want || got.Message != "blocked" {
+				t.Errorf("RolloutReady = %+v, want False/%s with the blocker message", got, test.want)
+			}
+		})
+	}
+}
+
 func TestRolloutStatus(t *testing.T) {
 	reconciler := &CCLComponentSetReconciler{}
 

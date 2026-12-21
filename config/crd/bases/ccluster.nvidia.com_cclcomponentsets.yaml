@@ -21,6 +21,9 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Progressing")].reason
       name: Progress
       type: string
+    - jsonPath: .status.conditions[?(@.type=="RolloutReady")].reason
+      name: Rollout
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -150,7 +153,7 @@ spec:
 
                   It describes the objects running now, whichever spec they were rendered from.
                   Whether they are the current spec's is the same component's entry in
-                  componentSyncStatuses; whether the rollout has finished is the Progressing
+                  componentSyncStatuses; overall rollout readiness is the RolloutReady
                   condition. It is observed periodically as well as on Application changes, so it
                   can lag the objects by up to a minute.
                 items:
@@ -253,6 +256,8 @@ spec:
                       far have been written.
                     - "Progressing": whether the rollout has finished, and which component it is
                       waiting on if it has not.
+                    - "RolloutReady": True with RolloutComplete when validated, applied and
+                      finished. Otherwise False with RollingOut, ActionRequired or Terminating.
 
                   The status of each condition is one of True, False, or Unknown.
                 items:
