@@ -2,7 +2,7 @@ module github.com/NVIDIA/ccluster
 
 go 1.26.9
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/KimMachineGun/automemlimit v1.0.2
