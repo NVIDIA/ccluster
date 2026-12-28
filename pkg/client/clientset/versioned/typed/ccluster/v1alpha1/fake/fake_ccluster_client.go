@@ -24,6 +24,10 @@ func (c *FakeCclusterV1alpha1) CCLComponentSets(namespace string) v1alpha1.CCLCo
 	return newFakeCCLComponentSets(c, namespace)
 }
 
+func (c *FakeCclusterV1alpha1) CCLGPUQuotas(namespace string) v1alpha1.CCLGPUQuotaInterface {
+	return newFakeCCLGPUQuotas(c, namespace)
+}
+
 func (c *FakeCclusterV1alpha1) CCLInfraPlanes(namespace string) v1alpha1.CCLInfraPlaneInterface {
 	return newFakeCCLInfraPlanes(c, namespace)
 }

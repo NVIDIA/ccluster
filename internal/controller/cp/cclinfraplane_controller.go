@@ -184,6 +184,17 @@ func (r *CCLInfraPlaneReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	if !infraPlane.DeletionTimestamp.IsZero() {
+		quotas, err := r.gpuQuotasByPlane(ctx, infraPlane.Namespace)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if names := quotas[infraPlane.Name]; len(names) != 0 {
+			result, err := r.setUnavailable(ctx, &infraPlane,
+				cclusternvidiacomv1alpha1.CCLInfraPlaneReasonGPUQuotasRemaining,
+				fmt.Sprintf("CCLGPUQuotas must be deleted before unregistering: %s", strings.Join(names, ", ")))
+			result.RequeueAfter = teardownRetryInterval
+			return result, err
+		}
 		return ctrl.Result{}, r.finalize(ctx, &infraPlane)
 	}
 
@@ -531,6 +542,7 @@ func (r *CCLInfraPlaneReconciler) infraPlanesForSecret(ctx context.Context, obj 
 func (r *CCLInfraPlaneReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&cclusternvidiacomv1alpha1.CCLInfraPlane{}).
+		Watches(&cclusternvidiacomv1alpha1.CCLGPUQuota{}, handler.EnqueueRequestsFromMapFunc(r.infraPlaneForGPUQuota)).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.infraPlanesForSecret)).
 		WatchesRawSource(r.RemoteWatches.Source()).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 1})

@@ -25,6 +25,8 @@ import (
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	argocdv1alpha1 "github.com/NVIDIA/ccluster/internal/api/argocd/v1alpha1"
 	externaldnsv1alpha1 "github.com/NVIDIA/ccluster/internal/api/externaldns/v1alpha1"
+	kaiv1 "github.com/NVIDIA/ccluster/internal/api/kai/v1"
+	kaiv2 "github.com/NVIDIA/ccluster/internal/api/kai/v2"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -99,6 +101,8 @@ var _ = BeforeSuite(func() {
 
 	err = externaldnsv1alpha1.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
+	Expect(kaiv1.AddToScheme(scheme.Scheme)).To(Succeed())
+	Expect(kaiv2.AddToScheme(scheme.Scheme)).To(Succeed())
 
 	// +kubebuilder:scaffold:scheme
 

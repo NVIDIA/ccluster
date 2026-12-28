@@ -177,6 +177,59 @@ func TestNamespacedKindsStayInTheirNamespace(t *testing.T) {
 	}
 }
 
+// This also protects the explicit plural resource name: generic inflection treats
+// "quota" as a Latin plural, but the API and clients must use cclgpuquotas.
+func TestGPUQuotaClientSpecStatusAndSchema(t *testing.T) {
+	ctx := t.Context()
+	namespace := createNamespace(t, "quota-client")
+	quotas := clientset.CclusterV1alpha1().CCLGPUQuotas(namespace)
+	configuration := cclusterac.CCLGPUQuota("training", namespace).WithSpec(
+		cclusterac.CCLGPUQuotaSpec().WithInfraPlaneRef(cclusterac.LocalObjectReference().
+			WithName(planeName)).
+			WithDisplayName("Training").WithGPULimit(-1).WithAcceptingNewWorkloads(false))
+	options := metav1.ApplyOptions{FieldManager: "quota-client"}
+	quota, err := quotas.Apply(ctx, configuration, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if quota.Spec.AcceptingNewWorkloads == nil || *quota.Spec.AcceptingNewWorkloads || quota.Spec.GPULimit != -1 {
+		t.Fatalf("explicit retirement or unlimited limit was lost: %+v", quota.Spec)
+	}
+	quota.Spec.GPULimit = 99
+	quota.Status.ObservedGeneration = quota.Generation
+	quota.Status.QueueName = "cclq-example"
+	if _, err := quotas.UpdateStatus(ctx, quota, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	quota, err = quotas.Get(ctx, quota.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if quota.Spec.GPULimit != -1 || quota.Status.QueueName != "cclq-example" {
+		t.Fatalf("status subresource did not isolate the spec: %+v", quota)
+	}
+	owned, err := cclusterac.ExtractCCLGPUQuota(quota, options.FieldManager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owned.Spec == nil || owned.Spec.InfraPlaneRef == nil || owned.Spec.InfraPlaneRef.Name == nil ||
+		*owned.Spec.InfraPlaneRef.Name != planeName {
+		t.Fatalf("extracted quota reference = %+v", owned.Spec)
+	}
+	other := createNamespace(t, "quota-other")
+	list, err := clientset.CclusterV1alpha1().CCLGPUQuotas(other).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 0 {
+		t.Fatal("quota leaked into another namespace")
+	}
+	fakeQuotas := fake.NewClientset().CclusterV1alpha1().CCLGPUQuotas(namespace)
+	if _, err := fakeQuotas.Apply(ctx, configuration, options); err != nil {
+		t.Fatalf("fake schema omitted the quota API: %v", err)
+	}
+}
+
 // The informer factory, narrowed to one object by a field selector the way an operator
 // watches a singleton, delivers changes to its handlers and serves reads from its lister.
 func TestInformerFactoryWatchesAndListsASingleton(t *testing.T) {

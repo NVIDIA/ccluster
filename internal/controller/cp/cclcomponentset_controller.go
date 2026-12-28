@@ -36,7 +36,7 @@ import (
 	healthregistry "github.com/NVIDIA/ccluster/internal/registry/health_registry"
 )
 
-// Metadata written onto the generated Applications.
+// Metadata used by the component-set controller.
 const (
 	// Back-references to the CCLComponentSet an Application was created for. An
 	// Application lives in its CCLComponentSet's own namespace, so an owner reference
@@ -85,7 +85,9 @@ const (
 // CCLComponentSetReconciler reconciles a CCLComponentSet object
 type CCLComponentSetReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	// APIReader reads cleanup decisions directly before destructive teardown.
+	APIReader client.Reader
+	Scheme    *runtime.Scheme
 
 	// CatalogRepoURL and CatalogRevision locate the chart catalog components are
 	// deployed from. Component paths in the spec are relative to that repository's
@@ -393,6 +395,11 @@ func (r *CCLComponentSetReconciler) finalize(
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	skipRemote, err := r.gpuQuotaCleanupSkipped(ctx, componentSet)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	owned := ownedApplications(componentSet, all)
 	prunable := prunableApplications(componentSet, owned)
 	remaining := len(owned)
@@ -400,6 +407,13 @@ func (r *CCLComponentSetReconciler) finalize(
 	var deleteErr error
 	if remaining > 0 {
 		var application string
+		if skipRemote {
+			// Only quota-owned sets with a persisted unregister decision enter
+			// this path; normal sets retain cascading, ordered teardown.
+			if changed, err := r.detachGPUQuotaApplication(ctx, owned); changed || err != nil {
+				return ctrl.Result{RequeueAfter: teardownRetryInterval}, err
+			}
+		}
 		application, deleteErr = r.teardownNext(ctx, componentSet, owned, prunable)
 		if deleteErr != nil {
 			message = fmt.Sprintf("Failed to delete Application %q (%d remaining): %v", application, remaining, deleteErr)

@@ -10,4 +10,6 @@ type CCLClusterConfigExpansion interface{}
 
 type CCLComponentSetExpansion interface{}
 
+type CCLGPUQuotaExpansion interface{}
+
 type CCLInfraPlaneExpansion interface{}

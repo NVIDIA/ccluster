@@ -233,6 +233,79 @@ var schemaYAML = typed.YAMLObject(`types:
           - name: observedGeneration
             type:
               scalar: numeric
+- name: com.github.NVIDIA.ccluster.api.ccluster.v1alpha1.CCLGPUQuota
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        map:
+          fields:
+          - name: acceptingNewWorkloads
+            type:
+              scalar: boolean
+            default: true
+          - name: displayName
+            type:
+              scalar: string
+          - name: gpuLimit
+            type:
+              scalar: numeric
+          - name: infraPlaneRef
+            type:
+              map:
+                fields:
+                - name: name
+                  type:
+                    scalar: string
+    - name: status
+      type:
+        map:
+          fields:
+          - name: componentSetName
+            type:
+              scalar: string
+          - name: conditions
+            type:
+              list:
+                elementType:
+                  map:
+                    fields:
+                    - name: lastTransitionTime
+                      type:
+                        scalar: untyped
+                    - name: message
+                      type:
+                        scalar: string
+                    - name: observedGeneration
+                      type:
+                        scalar: numeric
+                    - name: reason
+                      type:
+                        scalar: string
+                    - name: status
+                      type:
+                        scalar: string
+                    - name: type
+                      type:
+                        scalar: string
+                elementRelationship: associative
+                keys:
+                - type
+          - name: observedGeneration
+            type:
+              scalar: numeric
+          - name: queueName
+            type:
+              scalar: string
 - name: com.github.NVIDIA.ccluster.api.ccluster.v1alpha1.CCLInfraPlane
   map:
     fields:

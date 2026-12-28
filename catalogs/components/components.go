@@ -50,6 +50,7 @@ import (
 	jobdeployment "github.com/NVIDIA/ccluster/catalogs/deployments/job_deployment"
 	namespacebase "github.com/NVIDIA/ccluster/catalogs/namespace_base"
 	kaigpuqueues "github.com/NVIDIA/ccluster/catalogs/resources/kai_gpu_queues"
+	kaigpuquota "github.com/NVIDIA/ccluster/catalogs/resources/kai_gpu_quota"
 	persistentvolume "github.com/NVIDIA/ccluster/catalogs/resources/persistent_volume"
 )
 
@@ -100,6 +101,7 @@ var Deployments = []Component{
 
 // Resources is the cluster and tenant resources the workloads use, sorted by chart.
 var Resources = []Component{
+	{kaigpuquota.Chart, kaigpuquota.Values{}},
 	{kaigpuqueues.Chart, kaigpuqueues.Values{}},
 	{persistentvolume.Chart, persistentvolume.Values{}},
 }

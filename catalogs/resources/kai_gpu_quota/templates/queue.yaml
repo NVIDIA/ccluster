@@ -1,0 +1,28 @@
+{{- /*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- $limit := int64 .Values.gpuLimit -}}
+apiVersion: scheduling.run.ai/v2
+kind: Queue
+metadata:
+  name: {{ required "name is required" .Values.name | quote }}
+  annotations:
+    ccluster.nvidia.com/gpu-quota-uid: {{ required "quotaUID is required" .Values.quotaUID | quote }}
+  labels:
+    app.kubernetes.io/managed-by: ccluster
+spec:
+  displayName: {{ required "displayName is required" .Values.displayName | quote }}
+  resources:
+    cpu:
+      quota: -1
+      limit: -1
+      overQuotaWeight: 1
+    memory:
+      quota: -1
+      limit: -1
+      overQuotaWeight: 1
+    gpu:
+      quota: {{ $limit }}
+      limit: {{ $limit }}
+      overQuotaWeight: 1

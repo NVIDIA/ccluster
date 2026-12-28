@@ -110,9 +110,8 @@ func (r *CCLInfraPlaneReconciler) createOrPatchProject(
 // deleteProjectIfUnused deletes the namespace's AppProject when infraPlane is the last
 // CCLInfraPlane in its namespace that is not itself being deleted.
 //
-// Terminating planes are not counted. If they were, two planes deleted together would
-// each see the other and neither would delete the project; counting only live ones means
-// both try, and the second delete finds nothing, which is fine.
+// Terminating planes count only while quotas reference them. Otherwise two planes
+// deleted together would each wait for the other and never delete the project.
 func (r *CCLInfraPlaneReconciler) deleteProjectIfUnused(
 	ctx context.Context,
 	infraPlane *cclusternvidiacomv1alpha1.CCLInfraPlane,
@@ -121,7 +120,11 @@ func (r *CCLInfraPlaneReconciler) deleteProjectIfUnused(
 	name := projectName(infraPlane.Namespace)
 
 	var list cclusternvidiacomv1alpha1.CCLInfraPlaneList
-	if err := r.List(ctx, &list, client.InNamespace(infraPlane.Namespace)); err != nil {
+	reader := r.APIReader
+	if reader == nil {
+		reader = r.Client
+	}
+	if err := reader.List(ctx, &list, client.InNamespace(infraPlane.Namespace)); err != nil {
 		return err
 	}
 	for i := range list.Items {
@@ -129,6 +132,16 @@ func (r *CCLInfraPlaneReconciler) deleteProjectIfUnused(
 		if other.Name != infraPlane.Name && other.DeletionTimestamp.IsZero() {
 			log.V(1).Info("Kept Argo CD AppProject, other CCLInfraPlanes remain",
 				"project", name, "projectNamespace", r.ArgoCDNamespace)
+			return nil
+		}
+	}
+	quotas, err := r.gpuQuotasByPlane(ctx, infraPlane.Namespace)
+	if err != nil {
+		return err
+	}
+	for _, plane := range list.Items {
+		if len(quotas[plane.Name]) != 0 {
+			log.V(1).Info("Kept Argo CD AppProject, CCLGPUQuotas remain", "project", name, "projectNamespace", r.ArgoCDNamespace)
 			return nil
 		}
 	}

@@ -322,11 +322,15 @@ waiting for a result tied to the submitted credentials version.
 
 ### Unregister a cluster
 
+First delete the cluster's GPU quotas and wait for them to disappear while the
+cp operator is still running. Their cleanup needs the registration credentials.
+See [GPU quota cleanup](gpu-quotas.md#delete-and-troubleshoot-cleanup).
+
 ```bash
 ccluster unregister edge-1 -n team-a
 ```
 
-This removes the registration and its credentials Secret from the control plane, and leaves
+This requests registration deletion and removes its credentials Secret from the control plane, and leaves
 the namespace. The infra plane is not touched; its ServiceAccount and token stay, so
 registering the cluster again reuses them.
 
@@ -420,9 +424,11 @@ has the details.
 
 ## Uninstalling
 
-While the operators still run, delete your component sets, which uninstalls their charts
-from the infra planes in reverse order, then unregister the clusters. Then `helm uninstall`
-each chart. The charts keep their CRDs; deleting a CRD deletes every remaining resource of
+While the operators still run, delete GPU quotas first and wait for their cleanup
+to complete. Then delete your remaining component sets, which uninstalls their charts
+from the infra planes in reverse order, and unregister the clusters. Wait for the
+registrations to disappear; the CLI's "Unregistered" message only confirms the request.
+Then `helm uninstall` each operator chart. The charts keep their CRDs; deleting a CRD deletes every remaining resource of
 its kind.
 
 Uninstalling a component set's charts leaves the namespaces Argo CD created for them on

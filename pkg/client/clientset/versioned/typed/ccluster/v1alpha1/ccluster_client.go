@@ -18,6 +18,7 @@ type CclusterV1alpha1Interface interface {
 	RESTClient() rest.Interface
 	CCLClusterConfigsGetter
 	CCLComponentSetsGetter
+	CCLGPUQuotasGetter
 	CCLInfraPlanesGetter
 }
 
@@ -32,6 +33,10 @@ func (c *CclusterV1alpha1Client) CCLClusterConfigs() CCLClusterConfigInterface {
 
 func (c *CclusterV1alpha1Client) CCLComponentSets(namespace string) CCLComponentSetInterface {
 	return newCCLComponentSets(c, namespace)
+}
+
+func (c *CclusterV1alpha1Client) CCLGPUQuotas(namespace string) CCLGPUQuotaInterface {
+	return newCCLGPUQuotas(c, namespace)
 }
 
 func (c *CclusterV1alpha1Client) CCLInfraPlanes(namespace string) CCLInfraPlaneInterface {

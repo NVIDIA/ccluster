@@ -53,8 +53,8 @@ contains them. The overlays prefix the shared `manager-role` name for each opera
 Each deploy overlay includes `config/crd` and deletes the CRDs the other operator serves
 with a `$patch: delete` patch, because kustomize refuses to load a file from outside a
 kustomization's directory, so a per-operator CRD list cannot live under `config/crd/`.
-The cp chart ships `CCLInfraPlane` and `CCLComponentSet`; the ip chart ships
-`CCLClusterConfig`; `make install` installs all three.
+The cp chart ships `CCLInfraPlane`, `CCLComponentSet` and `CCLGPUQuota`; the ip
+chart ships `CCLClusterConfig`; `make install` installs all four.
 
 ## Helm generation
 
@@ -105,7 +105,8 @@ fields most of them share come from embedding `deployments.Workload`, the infere
 dynamo charts' Gateway fields from embedding `deployments.Endpoint`, the autoscaling
 and rollout types live in the `deployments` package, and every `Values` implements
 `Validate()`. `catalogs/resources/` holds the resources those workloads reference:
-`kai_gpu_queues` (the KAI scheduler quota tree the `kaiQueue` value joins) and
+`kai_gpu_queues` (the legacy KAI scheduler quota tree the `kaiQueue` value joins),
+`kai_gpu_quota` (one standalone Queue managed by a `CCLGPUQuota`) and
 `persistent_volume` (a claim the `volumeMounts` value mounts). `catalogs/namespace_base/`
 is the per-tenant namespace baseline the workloads assume is installed first; it takes
 no values. These charts derive everything namespace-scoped from

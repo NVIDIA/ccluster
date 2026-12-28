@@ -83,7 +83,7 @@ func (r *CCLComponentSetReconciler) applicationSpec(
 		syncOptions = append(syncOptions, "RespectIgnoreDifferences=true")
 	}
 
-	return argocdv1alpha1.ApplicationSpec{
+	spec := argocdv1alpha1.ApplicationSpec{
 		// The namespace's project, which the CCLInfraPlane controller created before it
 		// reported the plane Available. It is what permits an Application in this
 		// namespace at all, and what confines it to the namespace's own clusters.
@@ -122,6 +122,7 @@ func (r *CCLComponentSetReconciler) applicationSpec(
 		},
 		IgnoreDifferences: ignored,
 	}
+	return spec
 }
 
 // helmValues serializes component values with the conversion Argo CD uses for valuesObject.

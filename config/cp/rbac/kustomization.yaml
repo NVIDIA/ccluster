@@ -15,3 +15,7 @@ resources:
 - cclinfraplane_admin_role.yaml
 - cclinfraplane_editor_role.yaml
 - cclinfraplane_viewer_role.yaml
+
+- cclgpuquota_admin_role.yaml
+- cclgpuquota_editor_role.yaml
+- cclgpuquota_viewer_role.yaml

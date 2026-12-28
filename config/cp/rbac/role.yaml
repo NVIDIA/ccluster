@@ -7,6 +7,13 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - pods
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ""
+  resources:
   - secrets
   verbs:
   - create
@@ -47,6 +54,7 @@ rules:
   - ccluster.nvidia.com
   resources:
   - cclcomponentsets/finalizers
+  - cclgpuquotas/finalizers
   - cclinfraplanes/finalizers
   verbs:
   - update
@@ -54,11 +62,22 @@ rules:
   - ccluster.nvidia.com
   resources:
   - cclcomponentsets/status
+  - cclgpuquotas/status
   - cclinfraplanes/status
   verbs:
   - get
   - patch
   - update
+- apiGroups:
+  - ccluster.nvidia.com
+  resources:
+  - cclgpuquotas
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - externaldns.k8s.io
   resources:
@@ -71,3 +90,17 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - kai.scheduler
+  resources:
+  - configs
+  - schedulingshards
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - scheduling.run.ai
+  resources:
+  - queues
+  verbs:
+  - get

@@ -31,7 +31,7 @@ resources:
 
 # Only the control-plane kinds are served here. CCLClusterConfig describes an
 # infra-plane cluster and is reconciled by ccluster-ip-operator in that cluster; the
-# infra-plane overlay ships it and drops these two.
+# infra-plane overlay ships it and drops the control-plane kinds.
 patches:
 - patch: |-
     $patch: delete

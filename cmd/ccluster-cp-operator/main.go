@@ -23,6 +23,8 @@ import (
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	argocdv1alpha1 "github.com/NVIDIA/ccluster/internal/api/argocd/v1alpha1"
 	externaldnsv1alpha1 "github.com/NVIDIA/ccluster/internal/api/externaldns/v1alpha1"
+	kaiv1 "github.com/NVIDIA/ccluster/internal/api/kai/v1"
+	kaiv2 "github.com/NVIDIA/ccluster/internal/api/kai/v2"
 	"github.com/NVIDIA/ccluster/internal/argocd/apiclient"
 	"github.com/NVIDIA/ccluster/internal/controller/cp"
 	"github.com/NVIDIA/ccluster/internal/manager"
@@ -105,6 +107,8 @@ func init() {
 	// external-dns's DNSEndpoint, which the CCLInfraPlane controller creates. Safe on a
 	// cluster without external-dns for the same reason.
 	utilruntime.Must(externaldnsv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(kaiv1.AddToScheme(scheme))
+	utilruntime.Must(kaiv2.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 
@@ -214,9 +218,17 @@ func setupControllers(mgr ctrl.Manager) error {
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create controller CCLInfraPlane: %w", err)
 	}
+	if err := (&cp.CCLGPUQuotaReconciler{
+		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+		ArgoCDNamespace: argoCDNamespace,
+		RemoteClients:   remote.SecretClientFactory{Local: mgr.GetConfig(), Scheme: mgr.GetScheme()},
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("unable to create controller CCLGPUQuota: %w", err)
+	}
 	healthFuncs := healthregistry.Get()
 	if err := (&cp.CCLComponentSetReconciler{
 		Client:          mgr.GetClient(),
+		APIReader:       mgr.GetAPIReader(),
 		Scheme:          mgr.GetScheme(),
 		CatalogRepoURL:  catalogRepoURL,
 		CatalogRevision: catalogRevision,

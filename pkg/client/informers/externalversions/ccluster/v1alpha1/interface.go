@@ -16,6 +16,8 @@ type Interface interface {
 	CCLClusterConfigs() TypedCCLClusterConfigInformer
 	// CCLComponentSets returns a CCLComponentSetInformer.
 	CCLComponentSets() TypedCCLComponentSetInformer
+	// CCLGPUQuotas returns a CCLGPUQuotaInformer.
+	CCLGPUQuotas() TypedCCLGPUQuotaInformer
 	// CCLInfraPlanes returns a CCLInfraPlaneInformer.
 	CCLInfraPlanes() TypedCCLInfraPlaneInformer
 }
@@ -39,6 +41,11 @@ func (v *version) CCLClusterConfigs() TypedCCLClusterConfigInformer {
 // CCLComponentSets returns a TypedCCLComponentSetInformer.
 func (v *version) CCLComponentSets() TypedCCLComponentSetInformer {
 	return &cCLComponentSetInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
+}
+
+// CCLGPUQuotas returns a TypedCCLGPUQuotaInformer.
+func (v *version) CCLGPUQuotas() TypedCCLGPUQuotaInformer {
+	return &cCLGPUQuotaInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
 }
 
 // CCLInfraPlanes returns a TypedCCLInfraPlaneInformer.
