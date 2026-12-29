@@ -7,6 +7,249 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/spec
 Changes merged since the latest release are in [`changelog.d/`](changelog.d/), one file per
 pull request, until a release collects them here.
 
+## [0.1.2] - 2026-12-29
+
+### Added
+- `catalogs/cluster_base/gateway_istio` creates the cluster's shared Gateway API Gateway,
+  `gateway-system/ccl-gateway`, which istiod serves. It has one HTTP listener on port 80 and
+  accepts routes and ListenerSets from every namespace; `inference_deployment` and
+  `dynamo_deployment` attach to it. Its Service is labelled as LoadBalancer `gateway`, so
+  the control plane publishes `*.gateway.<domain>`. istiod scales it from 4 to 180 replicas
+  with a PodDisruptionBudget of 50%, the settings `ingress_nginx` uses.
+  `cluster_base.Components()` installs it after `istio`.
+- `gateway_istio` runs `bearer-authz`, an Envoy HTTP ext_authz service that checks bearer
+  tokens at the shared Gateway. A gateway-wide `AuthorizationPolicy` with `action: CUSTOM`
+  sends it every request except ACME HTTP-01 challenges on port 80, and the `istio`
+  component registers it as the mesh extension provider `bearer-authz`. A host named in the
+  `ccluster.nvidia.com/host` annotation of a Secret labelled
+  `ccluster.nvidia.com/bearer-token: "true"` requires `Authorization: Bearer <token>` with
+  the Secret's `token`; a missing or wrong token gets 401. The token must match exactly,
+  where ingress-nginx matched a case-insensitive prefix. Rotating or deleting the Secret
+  takes effect without a restart. While no replica is ready, or a check fails or times out
+  after 1s, the Gateway denies the request with 503, so clients retry it as an outage.
+  - A Secret counts only when its namespace is the one namespace whose ListenerSet listener
+    on port 443 for the host `ccl-gateway` accepted, so a tenant cannot set or override
+    another tenant's token. Listeners on other ports do not count, so a tenant cannot deny
+    another tenant's host by adding a listener for it on a free port. Every request to a
+    host gets 403 when no namespace or more than one serves it on port 443, or when the
+    serving namespace has no such Secret for it, several, or one whose `token` is empty or
+    contains whitespace.
+  - Limitation: `bearer-authz` does not see which port a request arrived on, so a host's
+    token applies on every port of `ccl-gateway`. A request to the host on another port,
+    which another namespace's listener may route to that namespace's backend, is checked
+    against the token of the namespace that serves the host on port 443.
+  - It scales on CPU with a HorizontalPodAutoscaler from 2 to 20 replicas (250m CPU request
+    each), and a PodDisruptionBudget lets a drain evict one replica at a time.
+  - Its ClusterRole lists and watches every Secret and ListenerSet in the cluster: RBAC
+    cannot narrow a list to the bearer token label.
+  - Its image is `ghcr.io/nvidia/ccluster-bearer-authz`, published like the other images.
+- `inference_deployment` and `dynamo_deployment` take `gatewayImplementation`, the Gateway
+  API implementation behind the shared Gateway. It selects the implementation's templates
+  in the new library chart `catalogs/deployments/edge`: the Service's `appProtocol` in both
+  charts, and `inference_deployment`'s DestinationRule and scale-from-zero query. `istio`
+  is the default, also for a null value, and the only value supported; any other fails
+  `Validate` and the render.
+- `inference_deployment` and `dynamo_deployment` health reports `Degraded` with reason
+  `HostnameConflict` when another ListenerSet on the shared Gateway claimed the host first.
+  The Gateway does not serve the later deployment, and Argo CD alone keeps it `Progressing`
+  with no reason.
+- `inference_deployment` and `dynamo_deployment` accept `deploymentPaused` to scale serving
+  replicas to zero while retaining the route, endpoint and configuration. A paused
+  deployment answers HTTP 503, or gRPC UNAVAILABLE, after the Gateway's bearer token check.
+  Clearing the flag resumes the configured replica counts. After a resume, a failing KEDA
+  Prometheus query can leave the autoscaled workload at zero. Pausing a
+  `dynamo_deployment` is not verified with Grove turned on in `dynamo_platform`, which is
+  off by default: Grove v0.1.0-alpha.13 defaults a PodClique's zero replicas to 1.
+- A deleting `CCLComponentSet` shows `Terminating` in its `Progress` column. Its status
+  names the Application it is waiting for and reports how many remain.
+- `ccluster-ip-operator` takes `--recheck-while-failing`
+  (`$CCLUSTER_RECHECK_WHILE_FAILING`) and `--recheck-when-verified`
+  (`$CCLUSTER_RECHECK_WHEN_VERIFIED`), exposed in the `ccluster-ip` chart's
+  `manager.envOverrides`, to configure how often `cluster_base` Verifiers run (#94).
+- `CCLClient.apply_infraplane` and `apply_infraplane_with_credentials_version` in
+  `ccluster-py` accept an optional `server_name` (`TLSClientConfig.server_name`), written
+  to the credentials Secret as `config.tlsClientConfig.serverName`.
+- `make helm-adopt-crds-ip` hands CRDs installed by `make install` over to the ip Helm
+  release, matching the existing `helm-adopt-crds-cp`.
+
+### Changed
+- **Breaking:** `inference_deployment` and `dynamo_deployment` serve through the cluster's
+  shared Gateway `gateway-system/ccl-gateway` instead of an nginx Ingress. Each renders a
+  Certificate `<name>-tls` from the `acme-ca` ClusterIssuer, a ListenerSet `<name>` that
+  adds an HTTPS listener for its host to the Gateway, and an HTTPRoute `<name>` on that
+  listener to its Service. The default host is `<name>.gateway.<domain>` instead of
+  `<name>.nginx.<domain>`; `deploymentUrl` still overrides it. The infra plane needs the
+  Gateway API CRDs, the shared Gateway, and cert-manager with Gateway API support.
+- **Breaking:** A host that `deploymentUrl` sets outside `*.gateway.<domain>` needs a DNS
+  record that leads to the shared Gateway's LoadBalancer, not to nginx's. Otherwise the
+  Certificate's HTTP-01 challenge fails, and each failure counts against Let's Encrypt's
+  limit of 5 failed validations per host per hour.
+- **Breaking:** `inference_deployment` and `dynamo_deployment` require
+  `endpointBearerToken`: `Validate` rejects a deployment without one, or with a space, tab,
+  CR or LF in it, and the chart fails to render, since `bearer-authz` denies every request
+  to a host without one. The values schema lists it as required, so the Python `Values`
+  models need `endpoint_bearer_token`. The token is stored in the Secret
+  `<name>-bearer-token`, with the label and host annotation `bearer-authz` reads. No other
+  rendered object carries the token; the CCLComponentSet and its Argo CD Applications hold
+  it in their values.
+- **Breaking:** Without the nginx Ingress, the edge no longer rejects request bodies over
+  15 MiB, no longer closes a connection after 900 seconds without upstream data (Istio sets
+  no route timeout), and sends no `Strict-Transport-Security` header. For
+  `inference_deployment` it no longer rewrites the Host header to
+  `<name>.<namespace>.svc.cluster.local`: the container sees the client's Host. A
+  plain-HTTP request to the host is no longer redirected to HTTPS. Without a valid bearer
+  token `bearer-authz` answers it with 401; with one it gets 404, since the host's only
+  listener is HTTPS and the Gateway's port 80 listener serves only ACME challenges.
+- **Breaking:** The certificate counts toward the component's health. The charts render the
+  Certificate themselves, where cert-manager used to create it for the Ingress, so an
+  `inference_deployment` or `dynamo_deployment` is `Progressing` until its certificate is
+  issued and `Degraded` while an issuance has failed. Without DNS for the host, its set
+  does not reach `RolloutComplete`.
+- **Breaking:** The Service the HTTPRoute targets declares `backendProtocol` as its
+  `appProtocol`, `http` or `grpc`; Istio cannot route gRPC without it.
+  `inference_deployment` drops its `<name>-istio-friendly` ExternalName Service.
+  `dynamo_deployment` replaces it with a ClusterIP Service `<name>` on the Frontend pods,
+  since the Dynamo operator's `<name>-frontend` Service declares its port as HTTP.
+- **Breaking:** `inference_deployment`'s scale-from-zero trigger reads
+  `istio_requests_total` that the Gateway reports for the Service, keyed on
+  `destination_service_name` and `destination_service_namespace`, instead of
+  `nginx_ingress_controller_requests`. It counts only series with `reporter="source"` from
+  `source_workload_namespace="gateway-system"`, so requests from a meshed client in the
+  cluster do not wake the deployment, as before. Requests `bearer-authz` denies
+  (`response_flags` `UAEX`) do not count, so a client without the bearer token can neither
+  wake a deployment scaled to zero nor keep it running.
+- **Breaking:** `final_stack`'s `acme-ca` ClusterIssuer solves HTTP-01 through the shared
+  Gateway's `http` listener for a Certificate labelled
+  `ccluster.nvidia.com/acme-solver: gateway`, as `inference_deployment` and
+  `dynamo_deployment` now render. Any other Certificate, such as one cert-manager creates
+  for an Ingress, still solves through the nginx ingress class. The Gateway solver needs
+  cert-manager's Gateway API support, which `cluster_base.Components` now turns on; a plane
+  that installs `cert_manager` another way must set
+  `cert-manager.config.gatewayAPI.enabled` itself.
+- **Breaking:** `inference_deployment` and `dynamo_deployment` depend on
+  `catalogs/deployments/edge` through `file://../edge`. Argo CD builds the dependency
+  itself; rendering a chart with Helm directly needs `helm dependency build` first.
+- **Breaking:** In Go, the `inference_deployment` and `dynamo_deployment` `Values` embed
+  `deployments.Endpoint`, which holds `Domain`, `DeploymentURL`,
+  `EndpointCertificateAuthority`, `EndpointBearerToken` and `GatewayImplementation`. A
+  struct literal sets them through `Endpoint`. `EndpointBearerToken` is a `string`, no
+  longer a `*string`.
+- **Breaking:** The cp operator releases each chart under its component's name instead of
+  the Application's, `<set>-<component>`. Charts name their objects after the release, so
+  a set name such as `c12345-cluster-base` made `dynamo_platform`'s webhook Service name
+  longer than the 63 characters Kubernetes allows, and the component never synced. A
+  plane already installed from `cluster_base` does not upgrade in place: the first
+  component, `kube_prometheus_stack`, puts the release in its operator Deployment's
+  selector, which cannot change, so Argo CD reports a comparison error and never syncs
+  it, and the components after it wait. Reinstall such planes.
+- **Breaking:** Each component name in a `CCLComponentSet` must be at most 25 characters.
+  It is the Helm release name, which Helm caps at 53, and many charts start their object
+  names with it, so a longer name could push a Service name past 63 characters and the
+  component never synced. Recreate a `CCLComponentSet` that has a longer component name:
+  the API server refuses changes to its components, and the Python SDK fails to read it
+  or to list the sets in its namespace.
+- **Breaking:** The cp operator writes a `DNSEndpoint` for each `CCLInfraPlane` only with
+  `--dns-enabled` (`CCLUSTER_DNS_ENABLED`), off by default. Without it, it writes none,
+  deletes those it wrote earlier, and reports `DNSReady` `False/DNSDisabled`, so an
+  external-dns that reads DNSEndpoints in every namespace no longer publishes records for
+  a control plane that never turned DNS on. Any release that publishes DNS must set
+  `CCLUSTER_DNS_ENABLED=true`, through `manager.envOverrides.CCLUSTER_DNS_ENABLED` in the
+  chart, as [Installation: DNS](docs/installation.md#dns) now does. That covers the chart's
+  external-dns and an external-dns of your own that reads the namespace
+  `CCLUSTER_DNS_ENDPOINT_NAMESPACE` names. Otherwise the upgrade deletes the DNSEndpoints,
+  and an external-dns running with `policy: sync`, as the chart's does, withdraws the
+  records. `make deploy-cp DNS=true` sets `external-dns.enabled` and `CCLUSTER_DNS_ENABLED`
+  together.
+- **Breaking:** The cp chart no longer defaults `external-dns.txtOwnerId` to `ccluster-cp`.
+  Installations enabling external-dns must set it (Helm rejects the install otherwise).
+  Existing ownership records use the ID `ccluster-cp`: the only control plane in its zones
+  can keep `txtOwnerId: ccluster-cp` so external-dns keeps updating and deleting them.
+  A second control plane that shares those zones needs a different ID, such as
+  `ccluster-cp-<cluster>`, unique among every external-dns writing one of its zones; with
+  `policy: sync`, two external-dns sharing an owner ID delete each other's records.
+  `make deploy-cp` sets it via `EXTERNAL_DNS_TXT_OWNER_ID` (default `ccluster-cp`), which
+  overrides any `txtOwnerId` in a values file. Choosing a new ID orphans records published
+  under the old one: edit each TXT ownership record's value to the new ID, or delete them.
+- **Breaking:** The cp chart rejects `external-dns.extraArgs` given as a list. Helm cannot
+  merge a list into the chart's map of flags, so the list replaced them, with only a
+  warning, and external-dns ran without `--txt-wildcard-replacement=wildcard`: it named a
+  wildcard's TXT ownership record `a-*.nginx.<domain>`, which most DNS providers reject.
+  Give extra flags as a map, such as `aws-zone-type: public`, which merges with the
+  chart's by key.
+- On an upgrade in place, the Certificate cert-manager created for the old Ingress is also
+  named `<name>-tls` and has the Ingress as its owner. Kubernetes deletes it when Argo CD
+  prunes the Ingress, and Argo CD's self-heal then creates it again from the chart.
+- `catalogs/namespace_base` admits traffic from the shared Gateway's pods in its
+  NetworkPolicy, and from `gateway-system` in its AuthorizationPolicy, so the Gateway can
+  reach the namespace's pods. Its NetworkPolicy also lets the namespace's pods reach the
+  Gateway's pods, which a call to a deployment's public host in the same cluster reaches
+  when the LoadBalancer reports an IP.
+- The quickstarts install `gateway_api` before `istio`, `gateway_istio` after it, and
+  `cert_manager` with Gateway API support, as `cluster_base.Components` does, and no longer
+  install `ingress_nginx`. They and the README's Python example generate a bearer token and
+  send it.
+- The ip operator's default re-verification intervals are now `30s` while failing and
+  `1m` once verified (down from `1m` and `5m`).
+- The ip operator stops waiting for a `cluster_base` component's `Verifier` one second past
+  its 30-second deadline and reports its chart as timed out, so a check that ignores the
+  deadline cannot keep `Verified` from being written. Until that call returns, later passes
+  report the chart as `still running since an earlier pass` rather than calling its check
+  again.
+- Charts, images and `ccluster-py` built from `main` share one version, `X.Y.Z-dev.<N>`
+  with `N` the commit count (`X.Y.Z.dev<N>` for pip), so one string pins a development
+  chart and its client, and Helm and pip order development builds by commit. After a
+  release candidate `X.Y.Z-rc.K` the version is `X.Y.Z-rc.K.post.<N>`
+  (`X.Y.ZrcK.post<N>` for pip). Images keep `:<sha>` and are also tagged with the
+  version. A CLI built without a release version reports `v<version>+<sha>`, so a
+  branch build stays apart from the merge to `main`.
+
+### Removed
+- **Breaking:** Client-certificate authentication. `inference_deployment` and
+  `dynamo_deployment` no longer make the edge verify client certificates or render the
+  `<name>-ca-secret` Secret. A non-empty `endpointCertificateAuthority` fails `Validate`
+  and makes the chart fail to render, so a deployment that set one is not served without
+  the check; use `endpointBearerToken` instead.
+
+### Fixed
+- **Breaking:** The Go and Python `ccluster register` commands now use
+  `status.observedCredentialsResourceVersion` to confirm that the control plane evaluated
+  the submitted credentials. Upgrade the control-plane operator and the CCLInfraPlane CRD
+  before using the new CLI. Registration times out if either predates this field.
+- `ccluster register` in `ccluster-py` keeps the infra-plane context's `tls-server-name`
+  in the credentials Secret, so Argo CD and the operator check the API server's
+  certificate against the same name kubectl does.
+- `catalogs/cluster_base/kube_prometheus_stack` drops its empty `alertmanager.config`
+  override (`route: {}`, `receivers: []`) so upstream's default no-op configuration
+  stays intact and the Alertmanager StatefulSet reconciles on a fresh install.
+- The `kube_prometheus_stack` component no longer reports `Healthy` while its Alertmanager
+  fails to reconcile, such as when its config routes to an undefined receiver. Its health
+  now reads the Alertmanager's `Reconciled` and `Available` conditions: `Degraded`, with
+  prometheus-operator's reason and message, when `Reconciled` is `False`, and `Progressing`
+  until both are `True`. A `CCLComponentSet` no longer reaches `RolloutComplete` without a
+  running Alertmanager.
+- The cp operator reconciles a CCLInfraPlane once when the watch on its cluster fails,
+  instead of on every retry of the watch; a cluster that stays unreachable is retried
+  once a minute.
+- `make helm-adopt-crds-cp` adopted every unowned `*.ccluster.nvidia.com` CRD into the
+  `ccluster-cp` release, so after `make install` it took `cclclusterconfigs` too, which only
+  the ip chart ships. Each target now adopts only the CRDs its own chart ships.
+
+### Security
+- `catalogs/cluster_base/istio` upgrades Istio from 1.32.0 to 1.32.2, which fixes the
+  vulnerabilities in
+  [ISTIO-SECURITY-2026-010](https://istio.io/latest/news/security/istio-security-2026-010/)
+  and
+  [ISTIO-SECURITY-2026-011](https://istio.io/latest/news/security/istio-security-2026-011/).
+  Two of them affect every installation: CVE-2026-145368 lets an xDS NACK for an unsubscribed
+  type crash istiod, and GHSA-9437-hqf7-89h4 lets xDS clients exhaust istiod's memory with
+  unique `ISTIO_VERSION` values. istiod 1.32.2 is built against Gateway API v1.7.0;
+  `catalogs/cluster_base/gateway_api` keeps the v1.6.1 CRDs, which meet the minimum CRD
+  versions istiod 1.32.2 requires.
+- The operator and compute-ssh images and the `ccluster` CLI release tarballs are built
+  with Go 1.27.5, picking up its fixes for excessive CPU and memory use on crafted input
+  in `net/http`, `mime/multipart` and `encoding/json`, and an HTTP/2 connection-pooling
+  fix for HTTPS proxies in `net/http`.
+
 ## [0.1.1] - 2026-12-01
 
 ### Added
@@ -855,6 +1098,7 @@ Template for future releases:
 ### Security
 -->
 
+[0.1.2]: https://github.com/NVIDIA/ccluster/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/NVIDIA/ccluster/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/NVIDIA/ccluster/compare/v0.0.9...v0.1.0
 [0.0.9]: https://github.com/NVIDIA/ccluster/compare/v0.0.8...v0.0.9

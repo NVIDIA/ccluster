@@ -8,4 +8,4 @@
 bearerAuthz:
   # Built from bearer-authz/ in this chart. Its tag is the root VERSION file: a release PR
   # changes both, and component_test.go fails when they differ.
-  image: ghcr.io/nvidia/ccluster-bearer-authz:0.1.1
+  image: ghcr.io/nvidia/ccluster-bearer-authz:0.1.2
