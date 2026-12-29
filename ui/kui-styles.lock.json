@@ -2,5 +2,9 @@
   "1.21.0": {
     "base-external.css": "8ad41b16c45f6a8fe000355761d01a843451f725d03f94f7ad8161ab03a5f2d9",
     "components.css": "777a282896b575d4d25a14543ca3d1dbfc0aa40cef4e6149dd103fce090b516c"
+  },
+  "1.26.2": {
+    "base-external.css": "9cda8c1997d0ed8ebbe7be0cb561190c28228a7825dac2533c044b5617400dbf",
+    "components.css": "4d7e79084f891fc86feb1872f20ed775e2e8ff8e205efbb61bd6c08c3e8be371"
   }
 }

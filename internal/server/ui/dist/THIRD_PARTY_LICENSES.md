@@ -2,7 +2,9 @@
 
 The app bundles dependencies which contain the following licenses:
 
-## @nvidia/foundations-react-core - 1.21.0 (Apache-2.0)
+## @nvidia/foundations-react-core - 1.26.2 (Apache-2.0)
+
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
 Apache License
 Version 2.0, January 2004
@@ -751,9 +753,24 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-## Kaizen UI Foundations stylesheets - 1.21.0
+## Kaizen UI Foundations stylesheets - 1.26.2
 
 ### base-external.css
+
+NVIDIA GUI Icons are embedded in this file as inline SVG data URIs.
+
+"NVIDIA GUI Icons" (https://github.com/NVIDIA/icons)
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+The icon assets are licensed under the Creative Commons Attribution 4.0
+International license (CC-BY-4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+"NVIDIA" and the NVIDIA logo are trademarks and/or registered trademarks of
+NVIDIA Corporation. CC-BY-4.0 does not grant any license or right to use
+NVIDIA's trademarks.
+
+### components.css
 
 NVIDIA GUI Icons are embedded in this file as inline SVG data URIs.
 
