@@ -66,6 +66,14 @@ func Components(
 			ComponentEntry: entry(gatewayapi.New("gateway-system", gatewayapi.Values{})),
 		},
 		{
+			// Before istio, although the legacy catalog had it at wave 47: without the
+			// resource metrics API, Argo CD reports istiod's HorizontalPodAutoscaler as
+			// Degraded, and the rollout stops at istio.
+			Name:           "metrics-server",
+			InfraPlaneRef:  ref,
+			ComponentEntry: entry(metricsserver.New("kube-system", metricsserver.Values{})),
+		},
+		{
 			Name:           "istio",
 			InfraPlaneRef:  ref,
 			ComponentEntry: entry(istio.New("istio-system", istio.Values{})),
@@ -140,11 +148,6 @@ func Components(
 			InfraPlaneRef:  ref,
 			ComponentEntry: entry(longhorn.New("longhorn-system", longhorn.Values{})),
 		}, // wave  46
-		{
-			Name:           "metrics-server",
-			InfraPlaneRef:  ref,
-			ComponentEntry: entry(metricsserver.New("kube-system", metricsserver.Values{})),
-		}, // wave  47
 		{
 			Name:           externalsecrets.Name,
 			InfraPlaneRef:  ref,

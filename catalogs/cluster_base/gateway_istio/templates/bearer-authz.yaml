@@ -127,8 +127,8 @@ spec:
       appProtocol: http
 ---
 # Every gateway request waits on a check, and none passes while no replica is ready, so
-# bearer-authz scales with the Gateway's load. Until metrics-server, which cluster_base
-# installs later, reports, the HPA holds minReplicas.
+# bearer-authz scales with the Gateway's load. While the resource metrics API, which
+# metrics-server serves, reports nothing, the HPA holds minReplicas.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

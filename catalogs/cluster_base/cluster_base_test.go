@@ -15,6 +15,7 @@ import (
 	gatewayistio "github.com/NVIDIA/ccluster/catalogs/cluster_base/gateway_istio"
 	"github.com/NVIDIA/ccluster/catalogs/cluster_base/istio"
 	"github.com/NVIDIA/ccluster/catalogs/cluster_base/longhorn"
+	metricsserver "github.com/NVIDIA/ccluster/catalogs/cluster_base/metrics_server"
 )
 
 // TestInstallOrder checks the order constraints that the comments in Components give.
@@ -38,6 +39,7 @@ func TestInstallOrder(t *testing.T) {
 	for _, pair := range []struct{ before, after string }{
 		{gatewayapi.Name, istio.Name},
 		{gatewayapi.Name, certmanager.Name},
+		{metricsserver.Name, istio.Name},
 		{istio.Name, gatewayistio.Name},
 		{longhorn.Name, dynamoplatform.Name},
 	} {

@@ -14,9 +14,9 @@ class ChartValues(BaseModel):
     """
     ChartValues are the upstream network-operator values worth setting per cluster.
 
-    It is empty: the chart ships {} and no per-cluster tunable has been identified
-    yet. It exists as a named struct rather than an anonymous one so that adding the
-    first field later is a narrow change.
+    It is empty: no per-cluster tunable has been identified yet. It exists as a named
+    struct rather than an anonymous one so that adding the first field later is a narrow
+    change.
     """
 
     model_config = ConfigDict(
