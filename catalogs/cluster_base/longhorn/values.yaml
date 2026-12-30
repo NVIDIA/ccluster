@@ -3,6 +3,6 @@
 longhorn:
   preUpgradeChecker:
     # Argo CD runs this pre-upgrade hook Job as a PreSync hook on the first install too,
-    # before the ServiceAccount it runs as exists, and the sync never finishes. Upstream
-    # says to turn it off under Argo CD.
+    # before the ServiceAccount it runs as exists, so the Job fails, and the sync with it.
+    # Upstream says to turn it off under Argo CD.
     jobEnabled: false

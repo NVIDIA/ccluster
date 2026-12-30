@@ -10,19 +10,43 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ChartValues(BaseModel):
+class NFD(BaseModel):
     """
-    ChartValues are the upstream network-operator values worth setting per cluster.
-
-    It is empty: no per-cluster tunable has been identified yet. It exists as a named
-    struct rather than an anonymous one so that adding the first field later is a narrow
-    change.
+    NFD configures node feature discovery.
     """
 
     model_config = ConfigDict(
         extra="allow",
         populate_by_name=True,
     )
+    enabled: bool | None = None
+    """
+    Enabled installs node feature discovery. The chart ships it off.
+    """
+    deploy_node_feature_rules: Annotated[
+        bool | None, Field(alias="deployNodeFeatureRules")
+    ] = None
+    """
+    DeployNodeFeatureRules creates the NodeFeatureRule that sets the pci-15b3.present
+    label on nodes with an NVIDIA NIC. Its CRD comes with node feature discovery. The
+    chart ships it off.
+    """
+
+
+class ChartValues(BaseModel):
+    """
+    ChartValues are the upstream network-operator values worth setting per cluster.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+        populate_by_name=True,
+    )
+    nfd: NFD | None = None
+    """
+    NFD is node feature discovery, which labels nodes by NIC. The chart ships it off,
+    because gpu_operator installs it. Where gpu_operator does not, turn on both fields.
+    """
 
 
 class Values(BaseModel):

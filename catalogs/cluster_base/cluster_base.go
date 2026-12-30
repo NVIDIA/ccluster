@@ -68,7 +68,8 @@ func Components(
 		{
 			// Before istio, although the legacy catalog had it at wave 47: without the
 			// resource metrics API, Argo CD reports istiod's HorizontalPodAutoscaler as
-			// Degraded, and the rollout stops at istio.
+			// Degraded, and the rollout stops at istio. Leave it out where the cluster runs
+			// its own, such as GKE and AKS: this chart cannot be installed over it.
 			Name:           "metrics-server",
 			InfraPlaneRef:  ref,
 			ComponentEntry: entry(metricsserver.New("kube-system", metricsserver.Values{})),
