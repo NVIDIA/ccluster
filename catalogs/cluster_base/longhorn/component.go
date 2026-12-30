@@ -26,9 +26,9 @@ type Values struct {
 
 // ChartValues are the upstream longhorn values worth setting per cluster.
 //
-// It is empty: the chart ships {} and no per-cluster tunable has been identified
-// yet. It exists as a named struct rather than an anonymous one so that adding the
-// first field later is a narrow change.
+// It is empty: no per-cluster tunable has been identified yet. It exists as a named
+// struct rather than an anonymous one so that adding the first field later is a narrow
+// change.
 type ChartValues struct{}
 
 // New returns the longhorn chart entry, installed into namespace with values.

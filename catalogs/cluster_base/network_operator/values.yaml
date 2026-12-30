@@ -1,3 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-network-operator: {}
+network-operator:
+  # gpu_operator installs node feature discovery (NFD). A second one here renders the same
+  # CRDs at another version, and the two Applications' self-heal overwrite each other's.
+  # Where gpu_operator does not install it, set both to true to label nodes by NIC.
+  nfd:
+    enabled: false
+    # The chart renders its NodeFeatureRule even with enabled: false, and the sync fails
+    # until gpu_operator, which installs later, brings the CRD. The rule only sets
+    # pci-15b3.present, which gpu_operator's NFD sets by itself.
+    deployNodeFeatureRules: false

@@ -25,11 +25,22 @@ type Values struct {
 }
 
 // ChartValues are the upstream network-operator values worth setting per cluster.
-//
-// It is empty: the chart ships {} and no per-cluster tunable has been identified
-// yet. It exists as a named struct rather than an anonymous one so that adding the
-// first field later is a narrow change.
-type ChartValues struct{}
+type ChartValues struct {
+	// NFD is node feature discovery, which labels nodes by NIC. The chart ships it off,
+	// because gpu_operator installs it. Where gpu_operator does not, turn on both fields.
+	NFD *NFD `json:"nfd,omitempty"`
+}
+
+// NFD configures node feature discovery.
+type NFD struct {
+	// Enabled installs node feature discovery. The chart ships it off.
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// DeployNodeFeatureRules creates the NodeFeatureRule that sets the pci-15b3.present
+	// label on nodes with an NVIDIA NIC. Its CRD comes with node feature discovery. The
+	// chart ships it off.
+	DeployNodeFeatureRules *bool `json:"deployNodeFeatureRules,omitempty"`
+}
 
 // New returns the network-operator chart entry, installed into namespace with values.
 // The zero Values means "chart defaults".

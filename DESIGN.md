@@ -644,7 +644,7 @@ A component knows its chart directory and nothing else: its name, its namespace 
 position in the rollout are all the caller's, because they are deployment choices rather
 than facts about the chart. `catalogs/cluster_base.Components(infraPlane)` writes down one
 plausible set of all three — sample names and namespaces, chart defaults for every values
-struct but cert-manager's, whose Gateway API support `final_stack`'s `acme-ca` needs, and the rollout order carried over from the legacy Python catalog's sync waves — so that a caller has something to copy rather than an empty page.
+struct but cert-manager's, whose Gateway API support `final_stack`'s `acme-ca` needs, and the rollout order carried over from the legacy Python catalog's sync waves, with `metrics-server` moved ahead of `istio` — so that a caller has something to copy rather than an empty page.
 
 **None of this is enforced at admission.** The CRD's `values` is as untyped as it ever was, so
 a hand-written `CCLComponentSet` bypasses the typed layer entirely and is forwarded to Helm
