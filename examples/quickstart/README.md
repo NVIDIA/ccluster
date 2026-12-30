@@ -135,7 +135,7 @@ python ../../python/examples/deploy.py --context "$CP" --namespace team-a --infr
 go run ./go/deploy -context "$CP" -namespace team-a -infra-plane edge-1
 ```
 
-**Helm:** install the dependencies, wait until their `PROGRESS` is `RolloutComplete`, then
+**Helm:** install the dependencies, wait until their `ROLLOUT` is `RolloutComplete`, then
 install the model server with the cluster's domain and a bearer token:
 
 ```bash
@@ -184,12 +184,15 @@ curl "http://localhost:8080/v1/chat/completions" -H 'Content-Type: application/j
 
 ## When a set does not finish
 
-`PROGRESS` names the component the set is waiting on. Each component is an Argo CD
-Application named `<set>-<component>`, in the set's namespace, whose conditions say what
-went wrong:
+If `ROLLOUT` shows `ActionRequired`, describe the affected set and read the
+`RolloutReady` message. The `Progressing` message identifies the component the set
+is waiting on. Each component has an Argo CD Application named `<set>-<component>`
+in the set's namespace. For example, to investigate the `dependencies` set and its
+`istio` component, run
 
 ```bash
 kubectl --context "$CP" -n team-a get cclcomponentset
+kubectl --context "$CP" -n team-a describe cclcomponentset dependencies
 kubectl --context "$CP" -n team-a get applications
 kubectl --context "$CP" -n team-a get application dependencies-istio -o jsonpath='{.status.conditions}'
 ```

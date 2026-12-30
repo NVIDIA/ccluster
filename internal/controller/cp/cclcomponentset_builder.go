@@ -420,8 +420,8 @@ func sortedNames(applications map[string]*argocdv1alpha1.Application) []string {
 // including ones that are terminating. Callers that reason about what is deployed want
 // liveApplications instead; teardown and removal need to see the terminating ones.
 //
-// A missing CRD is reported as an empty set rather than an error: Argo CD may not be
-// installed, and applyComponents raises that properly a moment later.
+// A missing CRD can yield NoMatch or NotFound through a stale REST mapping. Treat both
+// as an empty set: applyComponents reports the missing CRD and teardown can finish.
 func listApplications(
 	ctx context.Context,
 	c client.Reader,
@@ -432,7 +432,7 @@ func listApplications(
 		client.InNamespace(componentSet.Namespace),
 		client.MatchingLabels{labelComponentSetName: componentSet.Name})
 	switch {
-	case apimeta.IsNoMatchError(err):
+	case apimeta.IsNoMatchError(err) || apierrors.IsNotFound(err):
 		return map[string]*argocdv1alpha1.Application{}, nil
 	case err != nil:
 		return nil, err

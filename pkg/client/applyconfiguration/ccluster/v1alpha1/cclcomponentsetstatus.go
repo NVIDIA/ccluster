@@ -24,6 +24,8 @@ type CCLComponentSetStatusApplyConfiguration struct {
 	// far have been written.
 	// - "Progressing": whether the rollout has finished, and which component it is
 	// waiting on if it has not.
+	// - "RolloutReady": True with RolloutComplete when validated, applied and
+	// finished. Otherwise False with RollingOut, ActionRequired or Terminating.
 	//
 	// The status of each condition is one of True, False, or Unknown.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
@@ -46,7 +48,7 @@ type CCLComponentSetStatusApplyConfiguration struct {
 	//
 	// It describes the objects running now, whichever spec they were rendered from.
 	// Whether they are the current spec's is the same component's entry in
-	// componentSyncStatuses; whether the rollout has finished is the Progressing
+	// componentSyncStatuses; overall rollout readiness is the RolloutReady
 	// condition. It is observed periodically as well as on Application changes, so it
 	// can lag the objects by up to a minute.
 	ComponentHealthStatuses []ComponentHealthStatusApplyConfiguration `json:"componentHealthStatuses,omitempty"`

@@ -336,11 +336,8 @@ func TestApplyComponentSetReplacesTheComponents(t *testing.T) {
 }
 
 func TestIsComponentSetFinished(t *testing.T) {
-	finished := map[string]metav1.ConditionStatus{
-		cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated:         metav1.ConditionTrue,
-		cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied: metav1.ConditionTrue,
-		cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing:       metav1.ConditionFalse,
-	}
+	const ready = cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady
+	finished := map[string]metav1.ConditionStatus{ready: metav1.ConditionTrue}
 	tests := []struct {
 		name string
 		// conditions are written with the set's current generation, except the types
@@ -352,33 +349,26 @@ func TestIsComponentSetFinished(t *testing.T) {
 	}{
 		{name: "no status yet", want: false},
 		{name: "converged", conditions: finished, want: true},
+		{name: "unknown", conditions: map[string]metav1.ConditionStatus{ready: metav1.ConditionUnknown}},
+		{
+			name: "no operator verdict",
+			conditions: map[string]metav1.ConditionStatus{
+				cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated:         metav1.ConditionTrue,
+				cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied: metav1.ConditionTrue,
+				cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing:       metav1.ConditionFalse,
+			},
+		},
 		{
 			name: "still rolling out",
 			conditions: map[string]metav1.ConditionStatus{
 				cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated:         metav1.ConditionTrue,
 				cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied: metav1.ConditionTrue,
-				cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing:       metav1.ConditionTrue,
+				cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing:       metav1.ConditionFalse,
+				ready: metav1.ConditionFalse,
 			},
 			want: false,
 		},
-		{
-			name: "validation failed",
-			conditions: map[string]metav1.ConditionStatus{
-				cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated: metav1.ConditionFalse,
-			},
-			want: false,
-		},
-		{
-			// After a failed validation the other types keep the previous generation's
-			// verdict, which says nothing about the spec as it now stands.
-			name:       "converged only for the previous generation",
-			conditions: finished,
-			stale: []string{
-				cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied,
-				cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing,
-			},
-			want: false,
-		},
+		{name: "stale success", conditions: finished, stale: []string{ready}},
 		{name: "being deleted", conditions: finished, deleting: true, want: false},
 	}
 	for _, test := range tests {

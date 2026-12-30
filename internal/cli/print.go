@@ -119,7 +119,7 @@ func printInfraPlaneTable(out io.Writer, planes []cclusternvidiacomv1alpha1.CCLI
 // printcolumns, after a NAMESPACE column when withNamespace is set.
 func printComponentSetTable(out io.Writer, sets []cclusternvidiacomv1alpha1.CCLComponentSet, withNamespace bool) error {
 	w := newTable(out)
-	_, _ = fmt.Fprintln(w, namespaceCell("NAMESPACE", withNamespace)+"NAME\tAPPLIED\tPROGRESS\tAGE")
+	_, _ = fmt.Fprintln(w, namespaceCell("NAMESPACE", withNamespace)+"NAME\tAPPLIED\tPROGRESS\tROLLOUT\tAGE")
 	for _, set := range sets {
 		_, _ = fmt.Fprint(w, namespaceCell(set.Namespace, withNamespace))
 		progress := ""
@@ -127,10 +127,18 @@ func printComponentSetTable(out io.Writer, sets []cclusternvidiacomv1alpha1.CCLC
 			cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing); c != nil {
 			progress = c.Reason
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
+		rollout := ""
+		if set.DeletionTimestamp != nil {
+			rollout = cclusternvidiacomv1alpha1.CCLComponentSetReasonTerminating
+		} else if c := meta.FindStatusCondition(set.Status.Conditions,
+			cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady); c != nil && c.ObservedGeneration == set.Generation {
+			rollout = c.Reason
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
 			set.Name,
 			conditionStatus(set.Status.Conditions, cclusternvidiacomv1alpha1.CCLComponentSetConditionComponentsApplied),
 			progress,
+			rollout,
 			age(set.CreationTimestamp))
 	}
 	return w.Flush()

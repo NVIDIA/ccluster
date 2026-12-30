@@ -103,6 +103,8 @@ type CCLComponentSetStatus struct {
 	//     far have been written.
 	//   - "Progressing": whether the rollout has finished, and which component it is
 	//     waiting on if it has not.
+	//   - "RolloutReady": True with RolloutComplete when validated, applied and
+	//     finished. Otherwise False with RollingOut, ActionRequired or Terminating.
 	//
 	// The status of each condition is one of True, False, or Unknown.
 	// +listType=map
@@ -135,7 +137,7 @@ type CCLComponentSetStatus struct {
 	//
 	// It describes the objects running now, whichever spec they were rendered from.
 	// Whether they are the current spec's is the same component's entry in
-	// componentSyncStatuses; whether the rollout has finished is the Progressing
+	// componentSyncStatuses; overall rollout readiness is the RolloutReady
 	// condition. It is observed periodically as well as on Application changes, so it
 	// can lag the objects by up to a minute.
 	// +listType=map
@@ -213,6 +215,8 @@ const (
 	// component has synced the spec the operator wrote and is healthy, and no Application
 	// of a component removed from the spec is left.
 	CCLComponentSetConditionProgressing = "Progressing"
+	// CCLComponentSetConditionRolloutReady summarizes the current rollout for clients.
+	CCLComponentSetConditionRolloutReady = "RolloutReady"
 )
 
 // The reasons of the CCLComponentSet conditions.
@@ -231,6 +235,10 @@ const (
 	// components no longer in the spec are being deleted, one at a time.
 	CCLComponentSetReasonComponentRemoving = "ComponentRemoving"
 	CCLComponentSetReasonTerminating       = "Terminating"
+
+	// RolloutReady also shares RolloutComplete and Terminating with Progressing.
+	CCLComponentSetReasonRollingOut     = "RollingOut"
+	CCLComponentSetReasonActionRequired = "ActionRequired"
 
 	// ComponentsApplied.
 	CCLComponentSetReasonApplicationsCreated   = "ApplicationsCreated"
@@ -287,6 +295,7 @@ type ComponentSyncStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Applied",type=string,JSONPath=`.status.conditions[?(@.type=="ComponentsApplied")].status`
 // +kubebuilder:printcolumn:name="Progress",type=string,JSONPath=`.status.conditions[?(@.type=="Progressing")].reason`
+// +kubebuilder:printcolumn:name="Rollout",type=string,JSONPath=`.status.conditions[?(@.type=="RolloutReady")].reason`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63",message="name must be at most 63 characters, because it is used as a label value on the generated Argo CD Applications"
 

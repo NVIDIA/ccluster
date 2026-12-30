@@ -134,7 +134,7 @@ type CCLComponentSetReconciler struct {
 //     charts' health functions, afresh on each pass, in spec order up to the first that
 //     has not finished (judgeUntilUnfinished). Reported as the Progressing condition and
 //     status.componentSyncStatuses, on every pass, including one that stopped at step 1
-//     or 2.
+//     or 2. RolloutReady summarizes these three steps in the same status patch.
 //
 // Ordering is enforced by withholding a component's current spec, on release and on
 // update, until everything before it has finished - see applyComponents - rather than by an
@@ -184,23 +184,20 @@ func (r *CCLComponentSetReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	healths := r.judgeUntilUnfinished(ctx, &componentSet, applications)
 	statusBase := componentSet.DeepCopy()
 
-	var conditions []metav1.Condition
+	var validated, applied metav1.Condition
 	var retryErr error
 	if reason != "" {
 		// No requeue: only an edit to the CCLComponentSet or its CCLInfraPlanes can
 		// resolve this, and both are watched.
 		log.Info("Did not apply CCLComponentSet", "reason", reason, "message", message)
-		conditions = append(conditions,
-			condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated, metav1.ConditionFalse, reason, message))
+		validated = condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated, metav1.ConditionFalse, reason, message)
 	} else {
-		conditions = append(conditions, condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue,
+		validated = condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue,
 			cclusternvidiacomv1alpha1.CCLComponentSetReasonComponentsAccepted, fmt.Sprintf(
 				"All %d components reference an available CCLInfraPlane",
-				len(componentSet.Spec.Components))))
+				len(componentSet.Spec.Components)))
 
-		var applied metav1.Condition
 		applied, retryErr = r.applyComponents(ctx, &componentSet, applications, prunable, healths)
-		conditions = append(conditions, applied)
 
 		// Re-listed because applyComponents may have written some, even on a pass that
 		// then failed on a later component.
@@ -220,8 +217,14 @@ func (r *CCLComponentSetReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	progressStatus, progressReason, progressMessage := r.rolloutStatus(
 		&componentSet, reported, prunable, reason, message, healths)
 
-	conditions = append(conditions,
-		condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing, progressStatus, progressReason, progressMessage))
+	progressing := condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing,
+		progressStatus, progressReason, progressMessage)
+	conditions := make([]metav1.Condition, 0, 4)
+	conditions = append(conditions, validated)
+	if validated.Status == metav1.ConditionTrue {
+		conditions = append(conditions, applied)
+	}
+	conditions = append(conditions, progressing, rolloutReady(validated, applied, progressing))
 
 	if err := r.setConditions(ctx, &componentSet, statusBase, conditions...); err != nil {
 		if !apierrors.IsConflict(err) {
@@ -415,9 +418,11 @@ func (r *CCLComponentSetReconciler) finalize(
 
 	base := componentSet.DeepCopy()
 	componentSet.Status.ComponentSyncStatuses = r.componentSyncStatuses(componentSet, owned, prunable)
-	statusErr := r.setConditions(ctx, componentSet, base, condition(
-		cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing, metav1.ConditionTrue,
-		cclusternvidiacomv1alpha1.CCLComponentSetReasonTerminating, message))
+	statusErr := r.setConditions(ctx, componentSet, base,
+		condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing, metav1.ConditionTrue,
+			cclusternvidiacomv1alpha1.CCLComponentSetReasonTerminating, message),
+		condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady, metav1.ConditionFalse,
+			cclusternvidiacomv1alpha1.CCLComponentSetReasonTerminating, message))
 
 	if remaining > 0 {
 		if deleteErr != nil {
@@ -443,6 +448,32 @@ func (r *CCLComponentSetReconciler) finalize(
 	base = componentSet.DeepCopy()
 	controllerutil.RemoveFinalizer(componentSet, componentSetFinalizerName)
 	return ctrl.Result{}, client.IgnoreNotFound(r.Patch(ctx, componentSet, client.MergeFrom(base)))
+}
+
+// rolloutReady uses only this pass's observations. A failed validation skips
+// application writes, so even a same-generation ComponentsApplied can be obsolete.
+func rolloutReady(validated, applied, progressing metav1.Condition) metav1.Condition {
+	const (
+		ready   = cclusternvidiacomv1alpha1.CCLComponentSetConditionRolloutReady
+		action  = cclusternvidiacomv1alpha1.CCLComponentSetReasonActionRequired
+		rolling = cclusternvidiacomv1alpha1.CCLComponentSetReasonRollingOut
+	)
+	switch {
+	case progressing.Reason == cclusternvidiacomv1alpha1.CCLComponentSetReasonWaveSyncFailed:
+		// Progressing already excludes pending retries and failures of an older spec.
+		return condition(ready, metav1.ConditionFalse, action, progressing.Message)
+	case validated.Status != metav1.ConditionTrue:
+		return condition(ready, metav1.ConditionFalse, rolling, validated.Message)
+	case applied.Reason == cclusternvidiacomv1alpha1.CCLComponentSetReasonApplicationCRDMissing ||
+		applied.Reason == cclusternvidiacomv1alpha1.CCLComponentSetReasonApplicationConflict:
+		return condition(ready, metav1.ConditionFalse, action, applied.Message)
+	case applied.Status != metav1.ConditionTrue:
+		return condition(ready, metav1.ConditionFalse, rolling, applied.Message)
+	case progressing.Status == metav1.ConditionFalse:
+		return condition(ready, metav1.ConditionTrue, cclusternvidiacomv1alpha1.CCLComponentSetReasonRolloutComplete, progressing.Message)
+	default:
+		return condition(ready, metav1.ConditionFalse, rolling, progressing.Message)
+	}
 }
 
 // condition builds a metav1.Condition. ObservedGeneration is filled in by setConditions,

@@ -120,10 +120,9 @@ def _discover(api_client: k8s.ApiClient) -> _Discovery:
 def component_set_current_conditions(component_set: CCLComponentSet) -> dict[str, Condition]:
     """Return the conditions computed from the set's current generation, keyed by type.
 
-    The operator stamps the generation only on the conditions it writes, so after a
-    failed validation or apply the other types keep an older observedGeneration. Those
-    are dropped; what remains is what the operator concluded about the spec as it now
-    stands, and the reason and message behind it.
+    A generation can span several reconciliations. Failed validation leaves
+    ComponentsApplied untouched, so an earlier result for the same generation
+    can still appear here. Use RolloutReady for the overall rollout status.
     """
     generation = getattr(component_set.metadata, "generation", None)
     status = component_set.status
@@ -336,8 +335,8 @@ class CCLClient:
     def is_component_set_finished(self, *, name: str) -> bool:
         """Return whether the current generation is applied and reported converged.
 
-        Reads once. Returns False during deletion or unless validation, Application
-        writes and rollout completion are confirmed for this generation.
+        Reads once. Returns False during deletion or unless the operator reports
+        RolloutReady=True for this generation.
         The caller controls polling and timeouts.
         Raises kubernetes.dynamic.exceptions.NotFoundError if the set does not exist.
 
@@ -356,17 +355,8 @@ class CCLClient:
         if getattr(component_set.metadata, "deletionTimestamp", None) is not None:
             return False
 
-        conditions = component_set_current_conditions(component_set)
-        expected = {
-            "Validated": Status.true,
-            "ComponentsApplied": Status.true,
-            "Progressing": Status.false,
-        }
-        for condition_type, expected_status in expected.items():
-            condition = conditions.get(condition_type)
-            if condition is None or condition.status != expected_status:
-                return False
-        return True
+        ready = component_set_current_conditions(component_set).get("RolloutReady")
+        return ready is not None and ready.status == Status.true
 
     def _infraplane(self, name: str) -> CCLInfraPlane:
         """The CCLInfraPlane called name, pointing at its "<name>-credentials" Secret."""

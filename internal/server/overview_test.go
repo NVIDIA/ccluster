@@ -52,9 +52,7 @@ func componentSet(namespace, name string, generation int64, conditions ...metav1
 
 func finishedConditions(generation int64) []metav1.Condition {
 	return []metav1.Condition{
-		cond(v1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonComponentsAccepted, generation),
-		cond(v1alpha1.CCLComponentSetConditionComponentsApplied, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonApplicationsCreated, generation),
-		cond(v1alpha1.CCLComponentSetConditionProgressing, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonRolloutComplete, generation),
+		cond(v1alpha1.CCLComponentSetConditionRolloutReady, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonRolloutComplete, generation),
 	}
 }
 
@@ -77,62 +75,49 @@ func TestComponentSetStatus(t *testing.T) {
 			SetStatusRollingOut,
 		},
 		{
-			"waiting for an infra plane is rolling out",
-			componentSet("ns", "s", 1,
-				cond(v1alpha1.CCLComponentSetConditionValidated, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonInfraPlaneNotReady, 1),
-				cond(v1alpha1.CCLComponentSetConditionProgressing, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonInfraPlaneNotReady, 1)),
-			SetStatusRollingOut,
-		},
-		{
-			"a retried apply error is rolling out",
-			componentSet("ns", "s", 1,
-				cond(v1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonComponentsAccepted, 1),
-				cond(v1alpha1.CCLComponentSetConditionComponentsApplied, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonApplicationFailed, 1)),
-			SetStatusRollingOut,
-		},
-		{
-			"application CRD missing",
-			componentSet("ns", "s", 1,
-				cond(v1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonComponentsAccepted, 1),
-				cond(v1alpha1.CCLComponentSetConditionComponentsApplied, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonApplicationCRDMissing, 1)),
-			SetStatusFailed,
-		},
-		{
-			"stale application conflict is not current",
+			"waiting for a current verdict despite a previous blocker",
 			componentSet("ns", "s", 2,
-				cond(v1alpha1.CCLComponentSetConditionComponentsApplied, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonApplicationConflict, 1)),
+				cond(v1alpha1.CCLComponentSetConditionRolloutReady, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonActionRequired, 1)),
 			SetStatusRollingOut,
 		},
 		{
-			"application conflict",
+			"the operator reports a blocker",
 			componentSet("ns", "s", 1,
-				cond(v1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonComponentsAccepted, 1),
-				cond(v1alpha1.CCLComponentSetConditionComponentsApplied, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonApplicationConflict, 1)),
+				cond(v1alpha1.CCLComponentSetConditionRolloutReady, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonActionRequired, 1)),
 			SetStatusFailed,
 		},
 		{
-			"wave sync failed",
+			"the operator's verdict takes precedence over individual conditions",
 			componentSet("ns", "s", 1,
-				cond(v1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonComponentsAccepted, 1),
-				cond(v1alpha1.CCLComponentSetConditionComponentsApplied, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonApplicationsCreated, 1),
-				cond(v1alpha1.CCLComponentSetConditionProgressing, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonWaveSyncFailed, 1)),
-			SetStatusFailed,
-		},
-		{
-			"wave syncing",
-			componentSet("ns", "s", 1,
-				cond(v1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonComponentsAccepted, 1),
-				cond(v1alpha1.CCLComponentSetConditionComponentsApplied, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonApplicationsCreated, 1),
-				cond(v1alpha1.CCLComponentSetConditionProgressing, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonWaveSyncing, 1)),
+				cond("ComponentsApplied", metav1.ConditionFalse, "ApplicationConflict", 1),
+				cond(v1alpha1.CCLComponentSetConditionRolloutReady, metav1.ConditionFalse, "RollingOut", 1)),
 			SetStatusRollingOut,
+		},
+		{
+			"terminating condition",
+			componentSet("ns", "s", 1,
+				cond(v1alpha1.CCLComponentSetConditionRolloutReady, metav1.ConditionFalse, "Terminating", 1)),
+			SetStatusTerminating,
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := componentSetStatus(&test.set); got != test.want {
-				t.Errorf("componentSetStatus = %s, want %s", got, test.want)
+			if got := componentSetRow(&test.set).Status; got != test.want {
+				t.Errorf("componentSetRow().Status = %s, want %s", got, test.want)
 			}
 		})
+	}
+}
+
+func TestComponentSetTeardownMessage(t *testing.T) {
+	set := componentSet("ns", "s", 2,
+		cond(v1alpha1.CCLComponentSetConditionRolloutReady, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonTerminating, 2))
+	now := metav1.Now()
+	set.DeletionTimestamp = &now
+	set.Status.Conditions[0].Message = "Waiting for Application db (2 remaining)"
+	row := componentSetRow(&set)
+	if row.Status != SetStatusTerminating || row.Message != set.Status.Conditions[0].Message {
+		t.Errorf("teardown = %s %q, want Terminating with the operator's message", row.Status, row.Message)
 	}
 }
 
@@ -201,7 +186,7 @@ func TestBuildOverviewSummarisesAndListsBothKinds(t *testing.T) {
 	}
 	failed := componentSet(teamB, "apps", 1,
 		cond(v1alpha1.CCLComponentSetConditionValidated, metav1.ConditionTrue, v1alpha1.CCLComponentSetReasonComponentsAccepted, 1),
-		cond(v1alpha1.CCLComponentSetConditionComponentsApplied, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonApplicationConflict, 1))
+		cond(v1alpha1.CCLComponentSetConditionRolloutReady, metav1.ConditionFalse, v1alpha1.CCLComponentSetReasonActionRequired, 1))
 	degraded := componentSet(teamA, "jobs", 1)
 	degraded.Status.ComponentHealthStatuses = []v1alpha1.ComponentHealthStatus{
 		{Name: "a", Health: v1alpha1.ComponentHealthDegraded, Reason: crashLoopBackOff, Message: backOffMessage},
@@ -223,8 +208,8 @@ func TestBuildOverviewSummarisesAndListsBothKinds(t *testing.T) {
 		if !reflect.DeepEqual(got.Summary, wantSummary) {
 			t.Errorf("Summary =\n%+v\nwant\n%+v", got.Summary, wantSummary)
 		}
-		if row := got.ComponentSets[2]; row.Status != SetStatusFailed || row.Message != "ComponentsApplied ApplicationConflict" {
-			t.Errorf("team-b/apps = %s %q, want Failed with the ComponentsApplied message", row.Status, row.Message)
+		if row := got.ComponentSets[2]; row.Status != SetStatusFailed || row.Message != "RolloutReady ActionRequired" {
+			t.Errorf("team-b/apps = %s %q, want Failed with the RolloutReady message", row.Status, row.Message)
 		}
 		if names := setNames(got.ComponentSets); !reflect.DeepEqual(names, []string{"team-a/base", "team-a/jobs", "team-b/apps"}) {
 			t.Errorf("component sets = %v, want sorted by namespace and name", names)

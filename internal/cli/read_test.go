@@ -69,10 +69,55 @@ func TestListComponentSetsPrintsThePrintColumns(t *testing.T) {
 		}
 		rows := tableRows(out)
 		if len(rows) != 2 ||
-			strings.Join(rows[0], " ") != "NAME APPLIED PROGRESS AGE" ||
-			strings.Join(rows[1][:3], " ") != "base True WaveSyncing" {
+			strings.Join(rows[0], " ") != "NAME APPLIED PROGRESS ROLLOUT AGE" ||
+			strings.Join(rows[1][:4], " ") != "base True WaveSyncing RollingOut" {
 			t.Errorf("list %s printed %q", spelling, out)
 		}
+	}
+}
+
+func TestListOmitsStaleRollout(t *testing.T) {
+	var out bytes.Buffer
+	set := cclusternvidiacomv1alpha1.CCLComponentSet{ObjectMeta: metav1.ObjectMeta{Name: "base", Generation: 2}}
+	set.Status.Conditions = []metav1.Condition{{
+		Type: "RolloutReady", Status: metav1.ConditionTrue, Reason: "RolloutComplete", ObservedGeneration: 1,
+	}}
+	if err := printComponentSetTable(&out, []cclusternvidiacomv1alpha1.CCLComponentSet{set}, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "RolloutComplete") {
+		t.Errorf("list reported a previous generation's completion: %s", out.String())
+	}
+}
+
+func TestListReportsTerminatingBeforeStatusUpdate(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		conditions []metav1.Condition
+	}{
+		{"completed", []metav1.Condition{{
+			Type: "RolloutReady", Status: metav1.ConditionTrue, Reason: "RolloutComplete", ObservedGeneration: 1,
+		}}},
+		{"blocked", []metav1.Condition{{
+			Type: "RolloutReady", Status: metav1.ConditionFalse, Reason: "ActionRequired", ObservedGeneration: 1,
+		}}},
+		{"no verdict", nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var out bytes.Buffer
+			now := metav1.Now()
+			set := cclusternvidiacomv1alpha1.CCLComponentSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "base", Generation: 1, DeletionTimestamp: &now},
+				Status:     cclusternvidiacomv1alpha1.CCLComponentSetStatus{Conditions: test.conditions},
+			}
+			if err := printComponentSetTable(&out, []cclusternvidiacomv1alpha1.CCLComponentSet{set}, false); err != nil {
+				t.Fatal(err)
+			}
+			rows := tableRows(out.String())
+			if len(rows) != 2 || strings.Join(rows[1], " ") != "base Terminating <unknown>" {
+				t.Errorf("list did not report teardown: %s", out.String())
+			}
+		})
 	}
 }
 
@@ -93,7 +138,7 @@ func TestListAllNamespacesAddsTheNamespaceColumn(t *testing.T) {
 		name   string
 	}{
 		{"ip", "NAMESPACE NAME DOMAIN AVAILABLE CLUSTERCONFIG VERIFIED DNS AGE", planeName},
-		{"cs", "NAMESPACE NAME APPLIED PROGRESS AGE", componentSetName},
+		{"cs", "NAMESPACE NAME APPLIED PROGRESS ROLLOUT AGE", componentSetName},
 	} {
 		for _, flag := range []string{"-A", "--all-namespaces"} {
 			out, err := run(t, "list", test.kind, flag)
@@ -256,6 +301,7 @@ func TestGetComponentSetDescribesIt(t *testing.T) {
 			"Validated True Test",
 			"ComponentsApplied True (stale) Test",
 			"Progressing True WaveSyncing waiting on db",
+			"RolloutReady False RollingOut waiting on db",
 			"Components:",
 			"# NAME CHART INFRAPLANE NAMESPACE SYNC HEALTH MESSAGE",
 			"1 keda catalogs/cluster_base/keda edge-1 keda Synced Healthy",
@@ -544,6 +590,7 @@ func writeComponentSetStatus(t *testing.T, client *cclclient.Client) {
 				"Test", "", generation-1),
 			condition(cclusternvidiacomv1alpha1.CCLComponentSetConditionProgressing, metav1.ConditionTrue,
 				cclusternvidiacomv1alpha1.CCLComponentSetReasonWaveSyncing, "waiting on db", generation),
+			condition("RolloutReady", metav1.ConditionFalse, "RollingOut", "waiting on db", generation),
 		).
 		WithComponentSyncStatuses(
 			cclusterac.ComponentSyncStatus().WithName(kedaComponent).WithComparedToMatchesSpec(true).

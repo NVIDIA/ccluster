@@ -1081,14 +1081,26 @@ forever despite syncing perfectly well, and since release requires `Healthy` **a
 | `CCLComponentSet` | `Validated` | Every `infraPlaneRef` resolves to a CCLInfraPlane that is `Available` for its current generation. Reasons: `ComponentsAccepted`, `InfraPlaneNotFound`, `InfraPlaneNotReady`. |
 | `CCLComponentSet` | `ComponentsApplied` | The current spec has been written for the components the rollout has reached; the message counts them (§5). Reasons: `ApplicationsCreated`, `ApplicationCRDMissing`, `ApplicationConflict`, `ApplicationFailed`. |
 | `CCLComponentSet` | `Progressing` | `True/WaveSyncing` while the rollout is advancing, with a message naming the component being waited on and whether it waits for Argo CD to sync the spec the operator wrote or for what it deployed to become healthy; `True/WaveSyncFailed` when the last sync of the current spec failed, with Argo CD's message, until a later sync of it succeeds; `True/ComponentRemoving` once every component has finished and the Applications of removed components are being deleted, naming the one being waited on; `True` with the `Validated` reason, such as `InfraPlaneNotFound`, when validation failed and the component being waited on needs the operator to write or delete its Application; `False/RolloutComplete` when every component has synced the current spec and is healthy, and no removed component's Application is left. During [teardown](#teardown-runs-in-reverse-one-at-a-time), `True/Terminating` identifies the Application blocking deletion and the remaining count while Applications are still present. |
+| `CCLComponentSet` | `RolloutReady` | `True/RolloutComplete` when this pass validated the set, applied the Applications and reported `Progressing=False`. Otherwise `False` with `RollingOut`, `ActionRequired` or `Terminating`. |
 | `CCLClusterConfig` | `Verified` | Every `catalogs/cluster_base` component is installed in the infra-plane cluster and configured for it, and no two LoadBalancers share a name (§3a). Reasons: `ComponentsVerified`, `ComponentsNotVerified`, `LoadBalancerConflict`. |
+
+The operator writes `RolloutReady` in the same status patch as the detailed conditions.
+It uses only this pass's results. A plane can become unavailable without a spec edit,
+leaving an earlier `ComponentsApplied` at the same generation. The set then waits for
+validation even if its Applications are healthy.
+
+`ActionRequired` carries the message from `WaveSyncFailed`, `ApplicationCRDMissing` or
+`ApplicationConflict`. A pending or running retry returns the rollout to `RollingOut`,
+as do waits for a plane, a retriable write or component removal. During teardown
+`Terminating` carries the same message as `Progressing`. Clients check the condition's
+generation and honor a deletion timestamp even before the finalizer runs.
 
 `ApplicationCRDMissing` is reported rather than returned as an error: Argo CD may simply not
 be installed yet (`make deploy-cp ARGOCD=false`, or the operator started first), and no
 amount of retrying fixes it.
 
 Printer columns: `Domain` and `Verified` (both from `status.clusterConfig`), `Available`,
-`ClusterConfig` and `DNS` on `CCLInfraPlane`; `Applied` and `Progress` on
+`ClusterConfig` and `DNS` on `CCLInfraPlane`; `Applied`, `Progress` and `Rollout` on
 `CCLComponentSet`; `Verified` and `Domain` on `CCLClusterConfig`. No column shows the
 LoadBalancers: a printer column shows only the first JSONPath match, and naming one
 would give a label value a meaning.
@@ -1147,7 +1159,7 @@ gone (§5).
 
 Health describes the objects running now, whichever spec rendered them, so it has no
 generation. Whether they are the current spec's is the component's sync entry; whether the
-rollout has finished is `Progressing`.
+rollout has finished is reported by `RolloutReady`.
 
 Argo CD's aggregate health alone falls short in three ways:
 - **Pods.** It looks only at the rendered objects. A crash-looping Pod leaves its
