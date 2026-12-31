@@ -267,6 +267,11 @@ ccluster unregister edge-1 -n tenant-a
 | `ccluster/v1alpha1/__init__.py` (`Kind`, `CCLComponentSet`, `CCLInfraPlane`) | the CRD kinds | `hack/pyschema`: one `Kind` member and one `CustomResource[Spec, Status]` subclass per kind |
 | `ccluster/v1alpha1/base.py` (`API_VERSION`, `ObjectMeta`, `CustomResource`) | hand-written | the generic envelope template the concrete kinds specialise |
 | `ccluster/catalogs/<catalog>/<chart>/__init__.py` (`Values` and friends, `CHART`) | `catalogs/<catalog>/<chart>/component.go`, via `catalogs/components.All` | `hack/pyschema` (invopop/jsonschema reflection) → datamodel-code-generator; `CHART` appended by the Makefile |
+| `ccluster/catalogs/<catalog>/common.py` | Go types shared by charts in a catalog | `hack/pyschema` → `common.json` → datamodel-code-generator |
+
+Charts that share a Go type also share its Python class. For example, you can
+pass an `inference_deployment.SecretKeyRef` to `dynamo_deployment.Values` in
+`secret_env_vars`. Both charts import it from `ccluster.catalogs.deployments.common`.
 
 The CRD models carry controller-gen's constraints (name patterns, length and item bounds)
 and docstrings, so a bad spec fails in Pydantic before it reaches the API server. Chart

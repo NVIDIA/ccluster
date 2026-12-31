@@ -13,7 +13,8 @@ SPDX-License-Identifier: Apache-2.0
 //     from +kubebuilder:title markers on the Go types; every name in the Python package
 //     therefore comes from a Go declaration, and this tool invents none;
 //   - for every chart in catalogs/components.All, <out>/<chart path>.json, reflected from
-//     the chart's Go Values type with its doc comments;
+//     the chart's Go Values type with its doc comments. Types from the enclosing catalog
+//     package live in common.json beside the charts that use them;
 //   - for every API version, <python>/<version>/__init__.py: the Kind enum and one concrete
 //     CustomResource[<Kind>Spec, <Kind>Status] per kind, specialising the hand-written
 //     template in <python>/<version>/base.py. It is a fixed template filled with kind names,
@@ -29,9 +30,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -243,18 +246,87 @@ func writeCharts(repo, out, python string) error {
 		}
 	}
 
+	catalogs := make(map[string]jsonschema.Definitions)
 	for _, c := range components.All {
-		s := reflector.Reflect(c.Values)
+		dir := path.Dir(c.Chart)
+		s, shared := chartSchema(reflector, c.Values, modulePath+"/"+dir)
 		if s.Type != "object" {
 			return fmt.Errorf("%s: Values did not reflect to a struct schema", c.Chart)
 		}
 		s.Title = "Values"
 		s.Description = fmt.Sprintf("Values of the %s chart, generated from its Go package.", c.Chart)
-		if err := writeJSON(filepath.Join(out, filepath.FromSlash(c.Chart)+".json"), s); err != nil {
+		file := filepath.Join(out, filepath.FromSlash(c.Chart))
+		if err := writeJSON(file+".json", s); err != nil {
 			return fmt.Errorf("%s: %w", c.Chart, err)
+		}
+		if len(shared) == 0 {
+			continue
+		}
+		if catalogs[dir] == nil {
+			catalogs[dir] = make(jsonschema.Definitions)
+		}
+		// Keep indirect imports like inference_deployment.Resources available even
+		// when only ResourceRequirements refers to them.
+		imports := make([]string, 0, len(shared))
+		for name, def := range shared {
+			if prev := catalogs[dir][name]; prev != nil && !reflect.DeepEqual(prev.Enum, def.Enum) {
+				return fmt.Errorf("%s: inconsistent enum values for %s", c.Chart, name)
+			}
+			catalogs[dir][name] = def
+			imports = append(imports, "ccluster."+strings.ReplaceAll(dir, "/", ".")+".common."+name)
+		}
+		sort.Strings(imports)
+		if err := os.WriteFile(file+".imports", []byte(strings.Join(imports, ",")), 0o644); err != nil {
+			return err
+		}
+	}
+	for dir, defs := range catalogs {
+		if err := writeJSON(filepath.Join(out, dir, "common.json"), &jsonschema.Schema{Definitions: defs}); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// chartSchema shares types by their declaring Go package. Identically shaped
+// structs in separate chart packages must remain distinct.
+func chartSchema(r jsonschema.Reflector, values any, catalog string) (*jsonschema.Schema, jsonschema.Definitions) {
+	shared := make(jsonschema.Definitions)
+	defs := r
+	defs.ExpandedStruct = false
+	r.Lookup = func(t reflect.Type) jsonschema.ID {
+		if t.PkgPath() != catalog || t.Kind() != reflect.Struct {
+			return jsonschema.EmptyID
+		}
+		s := defs.ReflectFromType(t)
+		maps.Copy(shared, s.Definitions)
+		return jsonschema.ID("common.json" + s.Ref)
+	}
+
+	// The reflector reads enum values from the field tag after calling Mapper.
+	// Move the enum into common.json then, leaving the field's own description.
+	enums := make(map[*jsonschema.Schema]string)
+	r.Mapper = func(t reflect.Type) *jsonschema.Schema {
+		if t.PkgPath() != catalog || t.Kind() != reflect.String {
+			return nil
+		}
+		field := &jsonschema.Schema{Type: "string"}
+		enums[field] = t.Name()
+		return field
+	}
+	s := r.Reflect(values)
+	for field, name := range enums {
+		if len(field.Enum) == 0 {
+			continue
+		}
+		shared[name] = &jsonschema.Schema{
+			Type: "string", Enum: field.Enum, Description: r.CommentMap[catalog+"."+name],
+		}
+		field.Ref = "common.json#/$defs/" + name
+		field.Type = ""
+		field.Enum = nil
+	}
+	return s, shared
 }
 
 func writeJSON(file string, v any) error {

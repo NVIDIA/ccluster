@@ -304,16 +304,25 @@ What pyschema writes:
   generates them with `--extra-fields allow`, so the models keep values they do not
   model, as the operator's lenient decoding does. Objects also leave
   `additionalProperties` open, which only keeps the schema consistent with the models.
+- **Shared chart types.** When a chart uses a struct or string enum from its parent
+  catalog's Go package, the chart schema references a definition in the catalog's
+  `common.json`. The Go package determines which types to share. Two charts can still
+  declare unrelated structs with the same name. Enum values come from the field tags,
+  so the fields using a shared enum must agree on its values.
 
 `datamodel-code-generator` then writes `<version>/<kind>.py` for a CRD and
-`<chart path>/__init__.py` for a chart; the Makefile appends the `CHART` constant to the
-latter. Catalog directories (`cluster_base`, `deployments`, `resources`) carry no
+`<chart path>/__init__.py` for a chart. The Makefile appends the `CHART` constant to the
+latter. It maps references to `common.json` to imports from `common.py`. Each chart's
+`.imports` file lists the shared types to expose, including indirect ones such as
+`Resources` in `ResourceRequirements`. This keeps the chart packages' import paths intact.
+Catalog directories (`cluster_base`, `deployments`, `resources`) carry no
 `__init__.py` and are namespace packages.
 
 Generated, deleted and rebuilt on each run:
 
 - `python/src/ccluster/<version>/<kind>.py` and `<version>/__init__.py` (currently `v1alpha1`)
 - `python/src/ccluster/catalogs/<catalog>/<chart>/` and `python/src/ccluster/catalogs/<chart>/`
+- `python/src/ccluster/catalogs/<catalog>/common.py` for catalogs with shared types
 
 Hand-written: `python/src/ccluster/__init__.py`, `python/src/ccluster/client.py`,
 `python/src/ccluster/cli.py`,
