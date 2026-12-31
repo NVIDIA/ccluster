@@ -19,18 +19,36 @@ SPDX-License-Identifier: Apache-2.0
      Gateway's authorization service denied carry response_flags UAEX and are left out,
      so a client without the bearer token can neither wake the deployment nor keep it
      running. The envoy-stats PodMonitor of catalogs/cluster_base/kube_prometheus_stack
-     scrapes the metric from the Gateway's pods. */}}
+     scrapes the metric from the Gateway's pods.
+
+     rate() misses the request that creates a series, since the series starts at 1: the
+     first 503 UH a Gateway pod answers for the Service is one (NVIDIA/ccluster#401). The
+     second term counts a series that exists now but not one window ago, only on a
+     Gateway pod Prometheus already saw one window ago or that started within the window,
+     so lost history or a failed scrape does not make old series look new and wake every
+     deployment scaled to zero. */}}
 {{- define "edge.istio.activationQuery" -}}
-sum(
-  rate(
-    istio_requests_total{
+{{- $window := 300 -}}
+{{- $requests := printf `istio_requests_total{
       reporter="source",
       source_workload_namespace="gateway-system",
-      destination_service_namespace="{{ .Release.Namespace }}",
-      destination_service_name="{{ .Values.name }}",
+      destination_service_namespace="%s",
+      destination_service_name="%s",
       response_flags!~".*UAEX.*"
-    }[5m]
+    }` .Release.Namespace .Values.name -}}
+{{- $uptime := `envoy_server_uptime{namespace="gateway-system"}` -}}
+(
+  sum(rate({{ $requests }}[{{ $window }}s]))
+  or on() vector(0)
+)
++
+(
+  count(
+    ({{ $requests }} unless {{ $requests }} offset {{ $window }}s)
+    and on(pod)
+    (({{ $uptime }} < {{ $window }}) or ({{ $uptime }} offset {{ $window }}s))
   )
+  or on() vector(0)
 )
 {{- end -}}
 

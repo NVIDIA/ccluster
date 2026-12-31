@@ -208,40 +208,6 @@ func TestGatewayImplementation(t *testing.T) {
 	}
 }
 
-// TestActivationQuery: inference_deployment wakes from zero only on the requests the
-// shared Gateway reports for its Service, not on what a meshed client or the
-// deployment's sidecar reports, and not on those the Gateway's authorization service
-// denied (response flag UAEX), or a client without the bearer token could keep the
-// deployment running.
-func TestActivationQuery(t *testing.T) {
-	helm := helmBinary(t)
-	objects := renderChart(t, helm, "inference_deployment",
-		filepath.Join("inference_deployment", "ci", "default-values.yaml"))
-	scaledObject := find(t, objects, "ScaledObject", "ci-inference-scaledobject")
-	triggers, _ := get(scaledObject, "spec", "triggers").([]any)
-	for _, trigger := range triggers {
-		m, _ := trigger.(map[string]any)
-		if get(m, "metadata", "metricName") != "ci-inference-gateway-rps" {
-			continue
-		}
-		query := fmt.Sprint(get(m, "metadata", "query"))
-		for _, want := range []string{
-			`istio_requests_total{`,
-			`reporter="source"`,
-			`source_workload_namespace="gateway-system"`,
-			`destination_service_namespace="ccluster-ci"`,
-			`destination_service_name="ci-inference"`,
-			`response_flags!~".*UAEX.*"`,
-		} {
-			if !strings.Contains(query, want) {
-				t.Errorf("activation query %q does not contain %s", query, want)
-			}
-		}
-		return
-	}
-	t.Fatalf("ScaledObject triggers %v have no ci-inference-gateway-rps trigger", triggers)
-}
-
 // find returns the object of kind and name in objects, failing the test if there is none.
 func find(t *testing.T, objects []map[string]any, kind, name string) map[string]any {
 	t.Helper()

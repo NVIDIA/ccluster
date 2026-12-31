@@ -22,17 +22,22 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
-// helmBinary returns the helm the Makefile runs: $HELM, or helm on PATH. CI must have
-// one; elsewhere the test is skipped without it.
+// helmBinary returns the helm the Makefile runs: $HELM, or helm on PATH.
 func helmBinary(t *testing.T) string {
 	t.Helper()
-	name := cmp.Or(os.Getenv("HELM"), "helm")
-	path, err := exec.LookPath(name)
+	return toolBinary(t, "HELM", "helm")
+}
+
+// toolBinary returns the path of a tool the tests run: the one the environment variable
+// env names, or name on PATH. CI must have it; elsewhere the test is skipped without it.
+func toolBinary(t *testing.T, env, name string) string {
+	t.Helper()
+	path, err := exec.LookPath(cmp.Or(os.Getenv(env), name))
 	if err != nil {
 		if os.Getenv("CI") != "" {
-			t.Fatalf("helm is required in CI: %v", err)
+			t.Fatalf("%s is required in CI: %v", name, err)
 		}
-		t.Skipf("helm not found, skipping: %v", err)
+		t.Skipf("%s not found, skipping: %v", name, err)
 	}
 	return path
 }

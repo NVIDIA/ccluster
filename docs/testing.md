@@ -53,6 +53,12 @@ stage, such as Applications existing for components 1 and 3 but not 2. Keep them
 do not add tests for one-line helpers already covered by behaviour tests. Use `go test -run`
 to select these tests without invoking the Ginkgo envtest suite.
 
+`TestActivationQuery` in `catalogs/deployments` renders the scale-from-zero PromQL query and
+runs it on made-up series with `promtool test rules`, so a change to the query is checked
+by what it returns. `make test` downloads promtool into `bin/`, at the version of the
+Prometheus that `kube_prometheus_stack` runs (`PROMTOOL_VERSION`). A plain `go test` uses
+`$PROMTOOL` or the one on `PATH`, and skips the test without one, except in CI.
+
 ## E2e setup and lifecycle
 
 Docker must be available; `make` builds the pinned kind into `bin/`. E2e creates two
