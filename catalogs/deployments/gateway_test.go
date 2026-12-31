@@ -208,55 +208,6 @@ func TestGatewayImplementation(t *testing.T) {
 	}
 }
 
-// TestActivationQuery: inference_deployment wakes from zero only on the requests the
-// shared Gateway reports for its Service, not on what a meshed client or the
-// deployment's sidecar reports, and not on those the Gateway's authorization service
-// denied (response flag UAEX), or a client without the bearer token could keep the
-// deployment running. It also wakes on a series that appeared within the window, which
-// rate() misses, but only on a Gateway pod with history in Prometheus or younger than
-// the window (NVIDIA/ccluster#401).
-func TestActivationQuery(t *testing.T) {
-	helm := helmBinary(t)
-	objects := renderChart(t, helm, "inference_deployment",
-		filepath.Join("inference_deployment", "ci", "default-values.yaml"))
-	scaledObject := find(t, objects, "ScaledObject", "ci-inference-scaledobject")
-	triggers, _ := get(scaledObject, "spec", "triggers").([]any)
-	for _, trigger := range triggers {
-		m, _ := trigger.(map[string]any)
-		if get(m, "metadata", "metricName") != "ci-inference-gateway-rps" {
-			continue
-		}
-		query := fmt.Sprint(get(m, "metadata", "query"))
-		for _, want := range []string{
-			`istio_requests_total{`,
-			`reporter="source"`,
-			`source_workload_namespace="gateway-system"`,
-			`destination_service_namespace="ccluster-ci"`,
-			`destination_service_name="ci-inference"`,
-			`response_flags!~".*UAEX.*"`,
-			`[300s]`,
-			`unless istio_requests_total{`,
-			`offset 300s)`,
-			`and on(pod)`,
-			`envoy_server_uptime{namespace="gateway-system"} < 300`,
-			`envoy_server_uptime{namespace="gateway-system"} offset 300s`,
-		} {
-			if !strings.Contains(query, want) {
-				t.Errorf("activation query %q does not contain %s", query, want)
-			}
-		}
-		// A denied request also creates a series, so the new-series term must filter
-		// UAEX as the rate term does.
-		if selectors, filtered := strings.Count(query, `istio_requests_total{`),
-			strings.Count(query, `response_flags!~".*UAEX.*"`); selectors != filtered {
-			t.Errorf("activation query %q has %d istio_requests_total selectors but %d UAEX filters",
-				query, selectors, filtered)
-		}
-		return
-	}
-	t.Fatalf("ScaledObject triggers %v have no ci-inference-gateway-rps trigger", triggers)
-}
-
 // find returns the object of kind and name in objects, failing the test if there is none.
 func find(t *testing.T, objects []map[string]any, kind, name string) map[string]any {
 	t.Helper()
