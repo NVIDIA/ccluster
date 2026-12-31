@@ -73,4 +73,6 @@ jobs:
         env:
           E2E_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'release') && 'true' || 'false' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CATALOG_REPO_URL: ${{ github.event.pull_request.head.repo.clone_url }}
+          CATALOG_REVISION: ${{ github.event.pull_request.head.sha }}
         run: make test-e2e E2E_FULL="$E2E_FULL"

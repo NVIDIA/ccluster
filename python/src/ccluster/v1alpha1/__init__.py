@@ -13,12 +13,14 @@ from typing import Literal
 from .base import API_VERSION, CustomResource, ObjectMeta
 from .cclclusterconfig import CCLClusterConfigSpec, CCLClusterConfigStatus
 from .cclcomponentset import CCLComponentSetSpec, CCLComponentSetStatus
+from .cclgpuquota import CCLGPUQuotaSpec, CCLGPUQuotaStatus
 from .cclinfraplane import CCLInfraPlaneSpec, CCLInfraPlaneStatus
 
 __all__ = [
     "API_VERSION",
     "CCLClusterConfig",
     "CCLComponentSet",
+    "CCLGPUQuota",
     "CCLInfraPlane",
     "CustomResource",
     "Kind",
@@ -31,6 +33,7 @@ class Kind(str, Enum):
 
     CCL_CLUSTER_CONFIG = "CCLClusterConfig"
     CCL_COMPONENT_SET = "CCLComponentSet"
+    CCLGPU_QUOTA = "CCLGPUQuota"
     CCL_INFRA_PLANE = "CCLInfraPlane"
 
 
@@ -44,6 +47,12 @@ class CCLComponentSet(CustomResource[CCLComponentSetSpec, CCLComponentSetStatus]
     """A CCLComponentSet object; see CCLComponentSetSpec and CCLComponentSetStatus for its contents."""
 
     kind: Literal[Kind.CCL_COMPONENT_SET] = Kind.CCL_COMPONENT_SET
+
+
+class CCLGPUQuota(CustomResource[CCLGPUQuotaSpec, CCLGPUQuotaStatus]):
+    """A CCLGPUQuota object; see CCLGPUQuotaSpec and CCLGPUQuotaStatus for its contents."""
+
+    kind: Literal[Kind.CCLGPU_QUOTA] = Kind.CCLGPU_QUOTA
 
 
 class CCLInfraPlane(CustomResource[CCLInfraPlaneSpec, CCLInfraPlaneStatus]):

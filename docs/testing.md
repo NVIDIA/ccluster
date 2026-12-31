@@ -119,6 +119,36 @@ catalog over the network; a private fork needs `GITHUB_TOKEN`, as with deploymen
 The full tier can also be selected with `make test-e2e E2E_FULL=true`. CI runs it for PRs
 labelled `release`; other applicable PRs run the quick tier.
 
+### GPU quota lifecycle checks
+
+The full tier's `GPU quota lifecycle` context installs KAI v0.15.3 as a Helm
+fixture on both test clusters. It creates quotas through the running cp operator
+and waits for actual Argo CD `Healthy/Synced`, quota `Ready=True` and the matching
+live Queue. It raises the limit, unregisters through the CLI before quota cleanup,
+and tests non-cascading Application and ComponentSet removal followed by an explicit blocked-cleanup
+message and manual orphan Queue removal.
+An unreachable-unregister case pauses Argo's application controller and replaces
+only the test registration's endpoint. It verifies the persisted cleanup warning,
+a three-minute retry window, local teardown and retained remote Queue, then directly removes that intentionally
+orphaned test fixture using the separate test-cluster credentials.
+It uses no GPU devices or workload bindings; it validates publication and cleanup.
+
+To run only this context, create the dedicated pair with `make setup-test-e2e`,
+then run:
+
+```bash
+go test -tags=e2e ./test/e2e/ -v -ginkgo.v \
+  -ginkgo.focus='GPU quota lifecycle' -timeout=30m
+```
+
+Set `KIND_CLUSTER` and `KIND_CLUSTER_IP` to the pair's names and
+pin its dedicated `KUBECONFIG`, as for the full suite. Set `KIND` to the pinned
+binary built by make. Argo CD must be able to fetch the new chart: set
+`CATALOG_REPO_URL` and `CATALOG_REVISION` to the tested repository and pushed commit.
+CI uses the PR head repository and SHA. Finish with `make cleanup-test-e2e` using
+the same dedicated kubeconfig and `KIND_CLUSTER_E2E_CP` / `KIND_CLUSTER_E2E_IP` names,
+including after a failed run.
+
 ### Maintaining the two tiers
 
 The outer Ginkgo `Ordered` container initially deploys with `ARGOCD=false`. This preserves

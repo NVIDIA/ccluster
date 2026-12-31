@@ -45,6 +45,8 @@ func (f *sharedInformerFactory) ForResource(resource schema.GroupVersionResource
 		return &genericInformer{resource: resource.GroupResource(), informer: f.Ccluster().V1alpha1().CCLClusterConfigs().Informer()}, nil
 	case v1alpha1.SchemeGroupVersion.WithResource("cclcomponentsets"):
 		return &genericInformer{resource: resource.GroupResource(), informer: f.Ccluster().V1alpha1().CCLComponentSets().Informer()}, nil
+	case v1alpha1.SchemeGroupVersion.WithResource("cclgpuquotas"):
+		return &genericInformer{resource: resource.GroupResource(), informer: f.Ccluster().V1alpha1().CCLGPUQuotas().Informer()}, nil
 	case v1alpha1.SchemeGroupVersion.WithResource("cclinfraplanes"):
 		return &genericInformer{resource: resource.GroupResource(), informer: f.Ccluster().V1alpha1().CCLInfraPlanes().Informer()}, nil
 

@@ -31,6 +31,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&CCLClusterConfig{}, &CCLClusterConfigList{},
 		&CCLComponentSet{}, &CCLComponentSetList{},
 		&CCLInfraPlane{}, &CCLInfraPlaneList{},
+		&CCLGPUQuota{}, &CCLGPUQuotaList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil

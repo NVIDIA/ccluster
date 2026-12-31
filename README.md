@@ -75,6 +75,9 @@ The lifecycle:
 
 [DESIGN.md](DESIGN.md) describes how each step works.
 
+[GPU quota publishing](docs/gpu-quotas.md) adds administrator-managed GPU budgets.
+Workload quota selection is not enabled yet.
+
 # Getting started
 
 ## Install

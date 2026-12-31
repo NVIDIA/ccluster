@@ -18,6 +18,14 @@ type CCLComponentSetListerExpansion interface{}
 // CCLComponentSetNamespaceLister.
 type CCLComponentSetNamespaceListerExpansion interface{}
 
+// CCLGPUQuotaListerExpansion allows custom methods to be added to
+// CCLGPUQuotaLister.
+type CCLGPUQuotaListerExpansion interface{}
+
+// CCLGPUQuotaNamespaceListerExpansion allows custom methods to be added to
+// CCLGPUQuotaNamespaceLister.
+type CCLGPUQuotaNamespaceListerExpansion interface{}
+
 // CCLInfraPlaneListerExpansion allows custom methods to be added to
 // CCLInfraPlaneLister.
 type CCLInfraPlaneListerExpansion interface{}

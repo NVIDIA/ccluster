@@ -32,6 +32,12 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &cclusterv1alpha1.CCLComponentSetSpecApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("CCLComponentSetStatus"):
 		return &cclusterv1alpha1.CCLComponentSetStatusApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("CCLGPUQuota"):
+		return &cclusterv1alpha1.CCLGPUQuotaApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("CCLGPUQuotaSpec"):
+		return &cclusterv1alpha1.CCLGPUQuotaSpecApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("CCLGPUQuotaStatus"):
+		return &cclusterv1alpha1.CCLGPUQuotaStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("CCLInfraPlane"):
 		return &cclusterv1alpha1.CCLInfraPlaneApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("CCLInfraPlaneSpec"):

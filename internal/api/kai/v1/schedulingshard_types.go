@@ -9,12 +9,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// DefaultSchedulingShardName is the unpartitioned shard installed by the KAI chart.
+const DefaultSchedulingShardName = "default"
+
 // SchedulingShard is one KAI scheduler instance: the KAI operator deploys a scheduler for
 // each shard, over the nodes, queues and pod groups whose node-pool label matches the
 // shard's partitionLabelValue, or that have none when it is empty. The KAI chart renders
 // one, "default", with an empty partitionLabelValue.
 //
-// Partial and read-only: it declares no spec, so writing a SchedulingShard read into this
+// Partial and read-only: it declares only routing from spec, so writing a SchedulingShard read into this
 // type back would delete its configuration. The infra-plane operator only reads its
 // status.
 //
@@ -27,7 +30,13 @@ type SchedulingShard struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	Spec   SchedulingShardSpec   `json:"spec,omitempty"`
 	Status SchedulingShardStatus `json:"status,omitempty"`
+}
+
+// SchedulingShardSpec contains the routing field the quota publisher verifies.
+type SchedulingShardSpec struct {
+	PartitionLabelValue string `json:"partitionLabelValue,omitempty"`
 }
 
 // SchedulingShardStatus is what the KAI operator reports back on a SchedulingShard.

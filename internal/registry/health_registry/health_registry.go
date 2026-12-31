@@ -36,6 +36,7 @@ import (
 	jobdeployment "github.com/NVIDIA/ccluster/catalogs/deployments/job_deployment"
 	namespacebase "github.com/NVIDIA/ccluster/catalogs/namespace_base"
 	kaigpuqueues "github.com/NVIDIA/ccluster/catalogs/resources/kai_gpu_queues"
+	kaigpuquota "github.com/NVIDIA/ccluster/catalogs/resources/kai_gpu_quota"
 	persistentvolume "github.com/NVIDIA/ccluster/catalogs/resources/persistent_volume"
 	"github.com/NVIDIA/ccluster/internal/registry"
 )
@@ -84,6 +85,7 @@ func Get() *Registry {
 	r.Register(dynamodeployment.Chart, dynamodeployment.Health)
 	r.Register(inferencedeployment.Chart, inferencedeployment.Health)
 	r.Register(jobdeployment.Chart, jobdeployment.Health)
+	r.Register(kaigpuquota.Chart, catalogs.DefaultHealth)
 	r.Register(kaigpuqueues.Chart, catalogs.DefaultHealth)
 	r.Register(persistentvolume.Chart, catalogs.DefaultHealth)
 	return r

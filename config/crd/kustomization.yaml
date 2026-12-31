@@ -8,6 +8,7 @@ resources:
 - bases/ccluster.nvidia.com_cclclusterconfigs.yaml
 - bases/ccluster.nvidia.com_cclcomponentsets.yaml
 - bases/ccluster.nvidia.com_cclinfraplanes.yaml
+- bases/ccluster.nvidia.com_cclgpuquotas.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

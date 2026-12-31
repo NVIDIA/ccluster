@@ -20,7 +20,7 @@ that wants a certificate), in the right *order*.
 The control plane does not install charts itself. It runs **Argo CD** in a hub-and-spoke
 topology — a single instance in the control-plane cluster, with every infra-plane cluster
 registered there as a remote destination — and drives it by writing Argo CD API objects.
-CCluster's operators are therefore a translation layer: they turn two small, declarative
+CCluster's operators are therefore a translation layer: they turn declarative
 custom resources into Argo CD `Application`s and cluster `Secret`s, and read Argo CD's health
 back to decide what to do next. The one object the control plane writes into an infra-plane
 cluster itself, rather than through Argo CD, is that cluster's `CCLClusterConfig` (§3): the
@@ -76,7 +76,7 @@ Infra-plane clusters run no Argo CD of their own. The ip chart has no dependenci
 
 | Piece | Role |
 | --- | --- |
-| `ccluster-cp-operator` | Runs in the control-plane cluster. Owns both controllers and all real logic. Writes each infra-plane cluster's `CCLClusterConfig` with that cluster's registered credentials, and the `DNSEndpoint` for each plane's wildcard record (§3). |
+| `ccluster-cp-operator` | Runs in the control-plane cluster. Runs the infra-plane, component-set and GPU quota controllers. Writes each infra-plane cluster's `CCLClusterConfig` with that cluster's registered credentials, and the `DNSEndpoint` for each plane's wildcard record (§3). |
 | `ccluster-ip-operator` | Runs in each infra-plane cluster. Runs every `catalogs/cluster_base` component's Verifier against the `CCLClusterConfig` singleton (§3a). Installs nothing. |
 | Argo CD | Control-plane cluster only. Does every install, upgrade and uninstall. |
 | external-dns | Control-plane cluster only, optional. Publishes the `DNSEndpoint`s the operator writes into the DNS zones the user created (§3). Infra planes run no external-dns: deployment hosts resolve through each plane's wildcard records, and a `compute_deployment`'s SSH Service gets no DNS name until #221. |
@@ -169,8 +169,9 @@ feature; the cp chart supplies the controller-side half by setting
 *is* the Argo CD namespace, which Argo CD forbids granting and which needs no grant. The
 project is created whenever a CCLInfraPlane exists in the namespace, credentials or not,
 and deleted by the finalizer of the **last** non-terminating CCLInfraPlane in the namespace.
-Terminating planes are not counted, so two deleted together both try the delete rather than
-each deferring to the other.
+Terminating planes count only while GPU quotas still reference them. Without those
+references, two deleted together both try the delete rather than each deferring to the
+other; with quotas, their shared project remains until quota cleanup completes.
 
 The project exists before `Available` is ever set to true. That ordering is a contract:
 `CCLComponentSetReconciler` writes Applications into the project without checking for it,
@@ -813,8 +814,76 @@ its Service, `--argocd-server-service` in the Argo CD namespace, and does not ve
 server's certificate, which is self-signed unless one is configured. Redirecting that
 Service takes about the access needed to read the token's Secret beside it, so
 verification would add little; TLS still keeps the token off the wire. The operator
-builds the client at startup, without contacting argocd-server. Both cp controllers judge
+builds the client at startup, without contacting argocd-server. The infra-plane and component-set controllers judge
 component health through it (§7).
+
+## 4a. `CCLGPUQuota` — publishing standalone GPU budgets
+
+A namespaced `CCLGPUQuota` takes an immutable infra-plane registration name,
+sets an optional display name and GPU limit, and manages a one-component
+CCLComponentSet. The component-set controller publishes the standalone KAI Queue
+through its normal Argo CD lifecycle. The Queue and set use `cclq-<quota UID>`;
+the Application adds `-queue`. Applications live beside quotas under the
+namespace's AppProject. There is no shared parent, and the existing grouped
+`kai_gpu_queues` chart is unchanged. The new `kai_gpu_quota` chart sets GPU quota
+and limit to the same value, with CPU and memory unlimited. It installs nothing
+except the Queue. Display names need not be unique and fall back to the resource
+name when omitted. Display names are human labels, never reference identities;
+renames and duplicate labels cannot change ownership or block publication.
+
+Registration references follow names, consistently with ComponentSet destinations.
+A same-named replacement registration becomes the deployment destination; no
+registration UID is pinned. This does not migrate or clean up a Queue remaining
+on the old cluster. ComponentSet ownership still includes quota name, namespace
+and UID, and the quota's own UID keeps resource names stable across edits.
+Applications use ordinary ComponentSet ownership and adoption rules.
+
+Before creating or changing a set, the quota controller checks registration
+availability and KAI compatibility: current Config/shard availability and one
+unpartitioned default shard. Once the desired set exists, publication status comes
+from that set, with no steady-state remote poll or direct Application watch.
+`Ready=True` requires the owned set's desired spec to match the quota, current
+observed generation and successful validation, apply and rollout conditions.
+Failures preserve the set's reason and message. Argo CD's current-spec sync and
+DefaultHealth establish publication; the operator does not duplicate chart policy
+comparisons. Readiness promises neither ongoing scheduler availability, GPU
+capacity, reservations nor scheduling headroom. Capacity aggregation is outside
+this publisher. Failed dependency checks before publication retry with a bounded
+poll; ordinary rollout follows ComponentSet events. Local API errors return for
+backoff instead of being reported as remote-cluster failures.
+
+Deletion retains the quota finalizer until ordinary ComponentSet teardown and
+confirmed live Queue absence. Nonterminal consumer Pods and foreign ownership
+block cleanup. A missing Application with a remaining Queue is reported by name
+for manual cleanup; deletion never reconstructs deployment objects. A quota with
+no persisted publication intent and no child set can finalize locally. Intent is
+recorded before creation, because a timed-out create may still have succeeded.
+
+With an active registration, inaccessible remote cleanup retries indefinitely.
+During unregister, access failures retry for three minutes from the registration's
+persisted deletionTimestamp; restarts do not reset that deadline. After the window,
+a further failed remote request can persist `CleanupSkipped=True`. The log names
+the Queue and registration because quota status disappears at deletion. Successful
+reads showing consumers or ownership conflicts remain blockers after the window.
+The component-set controller then disables automated sync and removes only Argo's
+cascade finalizers from its owned Application, including an already terminating
+one. Unrelated finalizers remain. Local children disappear before the quota's
+finalizer is removed; the persisted skip decision survives retries. This may leave
+a live Queue behind even if access subsequently returns. It is best-effort
+unregister, not evidence that the cluster or Queue is gone.
+
+Unregister retains mirrored credentials and the namespace's shared AppProject
+while quotas reference a registration name, including when all registrations are
+terminating. Cleanup can use the owned mirror after CLI unregister removes the
+source Secret. Quota events enqueue only deleting registrations. Direct quota
+lookups for deletion and project retention share one namespace-scoped helper;
+blocked-registration status lists the quota names.
+
+This is a publisher foundation. Workload assignment, organization use grants and
+selection UI remain unsupported. Retirement preserves the Queue and limit; manual
+consumption is unsupported because Pod checks cannot protect paused producers.
+MIG, DRA, cross-shard budgets and durable workload dependencies remain later work.
+[GPU quotas](docs/gpu-quotas.md) documents administration and the boundary.
 
 ## 5. Ordering: release by withholding
 
@@ -1075,12 +1144,15 @@ forever despite syncing perfectly well, and since release requires `Healthy` **a
 
 | CRD | Condition | Meaning |
 | --- | --- | --- |
-| `CCLInfraPlane` | `Available` | The namespace's AppProject exists and the cluster Secret has been mirrored into it. Reasons: `ClusterSecretCreated`, `SecretNotFound`, `ClusterSecretConflict`, `ProjectConflict`. |
+| `CCLInfraPlane` | `Available` | The namespace's AppProject exists and the cluster Secret has been mirrored into it. Reasons: `ClusterSecretCreated`, `SecretNotFound`, `ClusterSecretConflict`, `ProjectConflict`. `GPUQuotasRemaining` holds deletion and names the quotas that still reference the registration. |
 | `CCLInfraPlane` | `ClusterConfigApplied` | The infra-plane cluster's `CCLClusterConfig` carries the plane's domain (§3). Reasons: `Applied`, `NotAvailable` (status `Unknown`), `CRDMissing`, `Conflict`, `AccessDenied`, `ClusterUnreachable`, `UnsupportedCredentials`, `InvalidCredentials`. |
 | `CCLInfraPlane` | `DNSReady` | external-dns has read the current `DNSEndpoint` pointing `*.<lb>.<domain>` at each of the plane's labelled LoadBalancers, and every name and address makes a valid record (§3). It does not mean the records were written. Reasons: `Published`, `Pending`, `LoadBalancerPending`, `InvalidLoadBalancer`, `DNSEndpointCRDMissing`, `DNSEndpointConflict`, `DNSEndpointError`, `DNSDisabled`. |
 | `CCLComponentSet` | `Validated` | Every `infraPlaneRef` resolves to a CCLInfraPlane that is `Available` for its current generation. Reasons: `ComponentsAccepted`, `InfraPlaneNotFound`, `InfraPlaneNotReady`. |
 | `CCLComponentSet` | `ComponentsApplied` | The current spec has been written for the components the rollout has reached; the message counts them (§5). Reasons: `ApplicationsCreated`, `ApplicationCRDMissing`, `ApplicationConflict`, `ApplicationFailed`. |
 | `CCLComponentSet` | `Progressing` | `True/WaveSyncing` while the rollout is advancing, with a message naming the component being waited on and whether it waits for Argo CD to sync the spec the operator wrote or for what it deployed to become healthy; `True/WaveSyncFailed` when the last sync of the current spec failed, with Argo CD's message, until a later sync of it succeeds; `True/ComponentRemoving` once every component has finished and the Applications of removed components are being deleted, naming the one being waited on; `True` with the `Validated` reason, such as `InfraPlaneNotFound`, when validation failed and the component being waited on needs the operator to write or delete its Application; `False/RolloutComplete` when every component has synced the current spec and is healthy, and no removed component's Application is left. During [teardown](#teardown-runs-in-reverse-one-at-a-time), `True/Terminating` identifies the Application blocking deletion and the remaining count while Applications are still present. |
+| `CCLGPUQuota` | `Ready` | Current desired policy is published by its owned ComponentSet. Before publication, reasons include `InfraPlaneNotFound`, `InfraPlaneUnavailable`, `DependencyUnavailable`, `UnsupportedTopology`, `AccessDenied` and `ClusterUnreachable`. `Publishing` waits for current rollout status; current ComponentSet failures retain their reason and message. `ComponentSetConflict` refuses a foreign set. During deletion, `Deleting` waits for teardown and `CleanupBlocked` reports dependencies or failed cleanup. |
+| `CCLGPUQuota` | `Retired` | `True/Retired` records acceptingNewWorkloads=false without removing the Queue or changing its limit; otherwise `False/Active`. Workload assignment is unsupported. |
+| `CCLGPUQuota` | `CleanupSkipped` | `True/CleanupSkipped` records inaccessible remote cleanup skipped after the unregister retry window. Remote resources may remain. |
 | `CCLClusterConfig` | `Verified` | Every `catalogs/cluster_base` component is installed in the infra-plane cluster and configured for it, and no two LoadBalancers share a name (§3a). Reasons: `ComponentsVerified`, `ComponentsNotVerified`, `LoadBalancerConflict`. |
 
 `ApplicationCRDMissing` is reported rather than returned as an error: Argo CD may simply not
@@ -1105,8 +1177,12 @@ record of its position, and removal goes highest label first (§5).
 ### Watches
 
 No controller uses `Owns()` — owner references cannot cross namespaces, and for the
-same-namespace Applications garbage collection would defeat the ordered teardown. Both use
+same-namespace Applications garbage collection would defeat the ordered teardown. They use
 `Watches` with map functions instead:
+
+- `CCLGPUQuota` watches its registration and owned ComponentSet, not Applications.
+  ComponentSet status drives publication reporting. Quota events wake the infra-plane
+  controller only for deleting registrations.
 
 - `CCLInfraPlane` watches `Secret`s. A Secret in the Argo CD namespace carrying the
   back-reference annotations maps straight to its CCLInfraPlane; otherwise the controller

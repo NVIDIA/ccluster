@@ -104,6 +104,7 @@ const (
 	CCLInfraPlaneReasonSecretNotFound        = "SecretNotFound"
 	CCLInfraPlaneReasonClusterSecretConflict = "ClusterSecretConflict"
 	CCLInfraPlaneReasonProjectConflict       = "ProjectConflict"
+	CCLInfraPlaneReasonGPUQuotasRemaining    = "GPUQuotasRemaining"
 
 	// ClusterConfigApplied.
 	CCLInfraPlaneReasonApplied                = "Applied"

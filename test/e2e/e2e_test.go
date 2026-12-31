@@ -120,7 +120,7 @@ var _ = Describe("Manager", Ordered, func() {
 		// actually starts. With the operator gone, nothing can re-add anything.
 		By("force-clearing finalizers from any CRs a failed spec left behind")
 		for _, resource := range []string{
-			"cclcomponentsets", "cclinfraplanes", "applications.argoproj.io", "appprojects.argoproj.io",
+			"cclcomponentsets", "cclinfraplanes", "cclgpuquotas", "applications.argoproj.io", "appprojects.argoproj.io",
 		} {
 			out, err := utils.Run(exec.Command("kubectl", "get", resource, "-A", "-o",
 				"jsonpath={range .items[*]}{.metadata.namespace}{\" \"}{.metadata.name}{\"\\n\"}{end}"))
@@ -144,6 +144,7 @@ var _ = Describe("Manager", Ordered, func() {
 		By("uninstalling the cp chart's CRDs")
 		cmd = exec.Command("kubectl", "delete", "crd", "--ignore-not-found",
 			"cclinfraplanes.ccluster.nvidia.com", "cclcomponentsets.ccluster.nvidia.com",
+			"cclgpuquotas.ccluster.nvidia.com",
 			"dnsendpoints.externaldns.k8s.io")
 		_, _ = utils.Run(cmd)
 
@@ -1120,7 +1121,98 @@ type: kubernetes.io/service-account-token
 			Expect(err).To(HaveOccurred(), "Application was not cleaned up")
 		})
 
-		// Runs right after the spec above, with the argoproj CRDs it installed still
+		It("should watch quota publication state and retain a referenced infra-plane registration", func() {
+			const planeName = "e2e-quota-plane"
+			const quotaName = "e2e-quota"
+			registerInCluster(crNamespace, planeName)
+			Eventually(func() string {
+				return infraPlaneCondition(planeName, cclv1alpha1.CCLInfraPlaneConditionAvailable, "status")
+			}).Should(Equal("True"))
+			manifest := fmt.Sprintf(`apiVersion: ccluster.nvidia.com/v1alpha1
+kind: CCLGPUQuota
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  infraPlaneRef:
+    name: %s
+  displayName: Training
+  gpuLimit: 3
+`, quotaName, crNamespace, planeName)
+			apply := exec.Command("kubectl", "apply", "-f", "-")
+			apply.Stdin = strings.NewReader(manifest)
+			_, err := utils.Run(apply)
+			Expect(err).NotTo(HaveOccurred())
+			readQuota := func(g Gomega) cclv1alpha1.CCLGPUQuota {
+				out, err := utils.Run(exec.Command("kubectl", "get", "cclgpuquota", quotaName, "-n", crNamespace, "-o", "json"))
+				g.Expect(err).NotTo(HaveOccurred())
+				var quota cclv1alpha1.CCLGPUQuota
+				g.Expect(json.Unmarshal([]byte(out), &quota)).To(Succeed())
+				return quota
+			}
+			Eventually(func(g Gomega) {
+				quota := readQuota(g)
+				ready := apimeta.FindStatusCondition(quota.Status.Conditions, cclv1alpha1.CCLGPUQuotaConditionReady)
+				g.Expect(ready).NotTo(BeNil())
+				// Earlier specs removed KAI. Reaching this condition proves the live
+				// worker verified the dependency and patched quota status.
+				g.Expect(ready.Reason).To(Equal(cclv1alpha1.CCLGPUQuotaReasonDependencyUnavailable))
+				g.Expect(ready.ObservedGeneration).To(Equal(quota.Generation))
+
+			}).Should(Succeed())
+
+			By("reporting a conflicting set even when it has no quota annotations")
+			out, err := utils.Run(exec.Command("kubectl", "get", "cclgpuquota", quotaName, "-n", crNamespace, "-o", "json"))
+			Expect(err).NotTo(HaveOccurred())
+			var quota cclv1alpha1.CCLGPUQuota
+			Expect(json.Unmarshal([]byte(out), &quota)).To(Succeed())
+			setName := "cclq-" + string(quota.UID)
+			conflict := fmt.Sprintf(`apiVersion: ccluster.nvidia.com/v1alpha1
+kind: CCLComponentSet
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  components:
+  - name: queue
+    infraPlaneRef:
+      name: missing-plane
+    chart: catalogs/resources/kai_gpu_quota
+    namespace: default
+`, setName, crNamespace)
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = strings.NewReader(conflict)
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func(g Gomega) {
+				current := readQuota(g)
+				c := apimeta.FindStatusCondition(current.Status.Conditions, cclv1alpha1.CCLGPUQuotaConditionReady)
+				g.Expect(c).NotTo(BeNil())
+				g.Expect(c.Reason).To(Equal(cclv1alpha1.CCLGPUQuotaReasonComponentSetConflict))
+			}).Should(Succeed())
+			By("recovering automatically when the conflicting set is removed")
+			_, err = utils.Run(exec.Command("kubectl", "delete", "cclcomponentset", setName, "-n", crNamespace, "--wait=true", "--timeout=1m"))
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func(g Gomega) {
+				current := readQuota(g)
+				c := apimeta.FindStatusCondition(current.Status.Conditions, cclv1alpha1.CCLGPUQuotaConditionReady)
+				g.Expect(c).NotTo(BeNil())
+				g.Expect(c.Reason).To(Equal(cclv1alpha1.CCLGPUQuotaReasonDependencyUnavailable))
+			}).Should(Succeed())
+			_, err = utils.Run(exec.Command("kubectl", "delete", "cclinfraplane", planeName, "-n", crNamespace, "--wait=false"))
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func() string {
+				return infraPlaneCondition(planeName, cclv1alpha1.CCLInfraPlaneConditionAvailable, "reason")
+			}).Should(Equal(cclv1alpha1.CCLInfraPlaneReasonGPUQuotasRemaining))
+			_, err = utils.Run(exec.Command("kubectl", "get", "secret", crNamespace+"-"+planeName, "-n", namespace))
+			Expect(err).NotTo(HaveOccurred())
+			_, err = utils.Run(exec.Command("kubectl", "delete", "cclgpuquota", quotaName, "-n", crNamespace, "--wait=true", "--timeout=2m"))
+			Expect(err).NotTo(HaveOccurred())
+			deleteInfraPlane(planeName)
+
+		})
+
+		// Runs after the specs above, with the argoproj CRDs they installed still
 		// present and the manager already watching them, and removes the CRDs when it
 		// is done - which is also what lets the full tier's Argo CD install, which
 		// ships the same CRDs, go in cleanly afterwards. With no Argo CD to converge
@@ -1251,6 +1343,8 @@ type: kubernetes.io/service-account-token
 				By("restarting the controller-manager so it picks up the Application and AppProject watches")
 				controllerPodName = restartControllerManager()
 			})
+
+			gpuQuotaLifecycleSpecs()
 
 			// The upgrade above added Argo CD to an existing release, so the argocd-token
 			// dependency's post-upgrade hook created the operator's token, and deploy-cp
