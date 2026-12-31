@@ -12,7 +12,12 @@ from pydantic import BaseModel, ValidationError
 from ccluster import catalogs
 from ccluster.catalogs import namespace_base
 from ccluster.catalogs.cluster_base import gpu_operator, ingress_nginx
-from ccluster.catalogs.deployments import dynamo_deployment, inference_deployment
+from ccluster.catalogs.deployments import (
+    compute_deployment,
+    dynamo_deployment,
+    inference_deployment,
+    job_deployment,
+)
 from ccluster.catalogs.resources import kai_gpu_queues
 
 REPO = Path(__file__).resolve().parents[2]
@@ -34,6 +39,30 @@ def test_every_chart_has_a_generated_package(chart):
     pkg = importlib.import_module("ccluster." + chart.replace("/", "."))
     assert pkg.CHART == chart
     assert issubclass(pkg.Values, BaseModel)
+
+
+def test_deployment_charts_accept_the_same_secret():
+    secret = inference_deployment.SecretKeyRef(secret_name="model", key="token")
+    values = dynamo_deployment.Values(
+        name="test", deployment_id="dep-1", image_url="test:1", model="test/model",
+        domain="example.com", endpoint_bearer_token="token", secret_env_vars={"TOKEN": secret},
+    )
+    wire = catalogs.entry(dynamo_deployment.CHART, "test", values)["values"]
+    assert wire["secretEnvVars"] == {"TOKEN": {"secretName": "model", "key": "token"}}
+
+
+@pytest.mark.parametrize("chart", [compute_deployment, dynamo_deployment, job_deployment])
+def test_shared_deployment_types(chart):
+    assert chart.SecretKeyRef is inference_deployment.SecretKeyRef
+    assert chart.ImagePullSecret is inference_deployment.ImagePullSecret
+    assert chart.VolumeMount is inference_deployment.VolumeMount
+    assert chart.ResourceRequirements is inference_deployment.ResourceRequirements
+    assert chart.Resources is inference_deployment.Resources
+
+
+def test_shared_serving_enums():
+    assert dynamo_deployment.BackendProtocol is inference_deployment.BackendProtocol
+    assert dynamo_deployment.GatewayImplementation is inference_deployment.GatewayImplementation
 
 
 def test_explicit_false_survives():

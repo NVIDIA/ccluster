@@ -5,115 +5,21 @@
 
 from __future__ import annotations
 
-from enum import Enum
 from typing import Annotated
 
+from ccluster.catalogs.deployments.common import (
+    HPA,
+    BackendProtocol,
+    ConfigFile,
+    GatewayImplementation,
+    ImagePullSecret,
+    ResourceRequirements,
+    Resources,
+    RolloutStrategy,
+    SecretKeyRef,
+    VolumeMount,
+)
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class GatewayImplementation(Enum):
-    """
-    GatewayImplementation is the Gateway API implementation behind the cluster's
-    shared Gateway, and selects its templates in catalogs/deployments/edge. It must
-    match what the cluster runs: the chart cannot read the cluster. The chart ships
-    istio, the only one supported.
-    """
-
-    istio = "istio"
-
-
-class BackendProtocol(Enum):
-    """
-    BackendProtocol is the protocol the container speaks, declared on the Service so
-    the Gateway and the sidecar speak it too. The chart ships HTTP.
-    """
-
-    http = "HTTP"
-    grpc = "GRPC"
-
-
-class ConfigFile(BaseModel):
-    """
-    ConfigFile is one file rendered into a ConfigMap and mounted into the container at
-    MountPath/Filename. All three fields are required.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    filename: str
-    """
-    Filename is the file's name and the ConfigMap key: 1-253 characters of
-    [a-zA-Z0-9._-], not "." or "..", and not starting with "..".
-    """
-    mount_path: Annotated[str, Field(alias="mountPath")]
-    """
-    MountPath is the absolute directory the file is mounted into. It may not be
-    "/", contain ".." segments, or lie under /proc, /sys or /dev.
-    """
-    content: str
-    """
-    Content is the file's content, at most ConfigFileContentMaxBytes of UTF-8.
-    """
-
-
-class HPA(BaseModel):
-    """
-    HPA bounds the KEDA ScaledObject that scales the workers.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    min_replicas: Annotated[int | None, Field(alias="minReplicas")] = None
-    """
-    MinReplicas is the lower bound. The chart ships 1. For inference_deployment, 0
-    enables scale-to-zero, which needs the cluster's Prometheus to scrape
-    istio_requests_total from the shared Gateway's pods; dynamo_deployment does not
-    support 0.
-    """
-    max_replicas: Annotated[int | None, Field(alias="maxReplicas")] = None
-    """
-    MaxReplicas is the upper bound, at least MinReplicas. The chart ships 1.
-    """
-    average_value: Annotated[int | None, Field(alias="averageValue")] = None
-    """
-    AverageValue is the target number of in-flight requests per pod, from 1 to
-    2^53. The chart ships 2^53, which effectively disables the trigger, and renders
-    any value outside that range as 2^53.
-    """
-    cooldown_period: Annotated[int | None, Field(alias="cooldownPeriod")] = None
-    """
-    CooldownPeriod is how many seconds KEDA waits after the last active trigger
-    before scaling down. The chart ships 1800. inference_deployment renders 0 as
-    1800; dynamo_deployment renders 0 as 0.
-    """
-
-
-class ImagePullSecret(BaseModel):
-    """
-    ImagePullSecret is a registry credential the chart turns into a dockerconfigjson
-    Secret. All three fields are required.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    server: str
-    """
-    Server is the registry host, as it appears in the image URL.
-    """
-    username: str
-    """
-    Username is the registry user.
-    """
-    password: str
-    """
-    Password is the registry password or token.
-    """
 
 
 class Metrics(BaseModel):
@@ -134,114 +40,6 @@ class Metrics(BaseModel):
     """
     Path is the metrics path, starting with "/".
     """
-
-
-class Resources(BaseModel):
-    """
-    Resources are one side of a container's resource requirements. CPU and memory are
-    Kubernetes quantities ("500m", "2", "4Gi"); accelerators are an extended resource.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    cpu: str
-    """
-    CPU is the CPU quantity. Required.
-    """
-    memory: str
-    """
-    Memory is the memory quantity. Required.
-    """
-    accelerator_key: Annotated[str | None, Field(alias="acceleratorKey")] = None
-    """
-    AcceleratorKey is the extended resource name of the accelerator. The chart
-    ships nvidia.com/gpu.
-    """
-    accelerator_count: Annotated[int | None, Field(alias="acceleratorCount")] = None
-    """
-    AcceleratorCount is the number of accelerators. Unset or zero requests none;
-    Kubernetes requires limits and requests of an extended resource to agree.
-    """
-
-
-class RolloutStrategy(BaseModel):
-    """
-    RolloutStrategy bounds a rolling update, as absolute pod counts.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    max_unavailable: Annotated[int | None, Field(alias="maxUnavailable")] = None
-    """
-    MaxUnavailable is the most pods that may be unavailable during an update. The
-    chart ships 1.
-    """
-    max_surge: Annotated[int | None, Field(alias="maxSurge")] = None
-    """
-    MaxSurge is the most pods that may be scheduled above the desired count during
-    an update. The chart ships 0.
-    """
-
-
-class SecretKeyRef(BaseModel):
-    """
-    SecretKeyRef selects one key of a Secret in the release namespace. Both fields are
-    required.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    secret_name: Annotated[str, Field(alias="secretName")]
-    """
-    SecretName is the Secret's name.
-    """
-    key: str
-    """
-    Key is the key in the Secret's data.
-    """
-
-
-class VolumeMount(BaseModel):
-    """
-    VolumeMount mounts an existing PersistentVolumeClaim into the container. The chart
-    does not own the claim; catalogs/resources/persistent_volume creates one.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    name: str
-    """
-    Name is the claim's name in the release namespace. Required.
-    """
-    mount_path: Annotated[str, Field(alias="mountPath")]
-    """
-    MountPath is the absolute directory it is mounted at. Required.
-    """
-    read_only: Annotated[bool | None, Field(alias="readOnly")] = None
-    """
-    ReadOnly mounts it read-only in this container. The chart ships false.
-    """
-
-
-class ResourceRequirements(BaseModel):
-    """
-    ResourceRequirements are a container's limits and requests, both required.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    limits: Resources
-    requests: Resources
 
 
 class Values(BaseModel):

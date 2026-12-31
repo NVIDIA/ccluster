@@ -908,7 +908,7 @@ python-build: require-history uv ## Build the ccluster-py wheel and sdist into $
 # chart's Go Values), plus each API version package's __init__.py: the Kind enum and one
 # concrete CustomResource per kind over the hand-written template in <version>/base.py.
 # datamodel-code-generator then turns each schema into Python: <version>/<kind>.py for a
-# CRD, <chart path>/__init__.py for a chart, the latter with a CHART constant appended.
+# CRD, <chart path>/__init__.py for a chart and <catalog>/common.py for shared types.
 # Catalog directories carry no __init__.py (namespace packages). Generated files are
 # rebuilt on each run; see hack/pyschema/main.go.
 PYSCHEMA_DIR ?= dist/pyschema
@@ -920,9 +920,16 @@ python-generate: manifests uv ## Regenerate python/ from the CRDs and the catalo
 	go run ./hack/pyschema --out "$(PYSCHEMA_DIR)" --python "$(PYTHON_PKG)" --crds "$(CRD_DIR)"
 	@find "$(PYSCHEMA_DIR)" -name '*.json' | sort | while read -r schema; do \
 		rel="$${schema#$(PYSCHEMA_DIR)/}"; pkg="$${rel%.json}"; \
+		out="$(PYTHON_PKG)/$$pkg.py"; extra=(); \
 		case "$$pkg" in \
-			catalogs/*) out="$(PYTHON_PKG)/$$pkg/__init__.py"; extra="--extra-fields allow";; \
-			*) out="$(PYTHON_PKG)/$$pkg.py"; extra=;; \
+			catalogs/*/common) extra=(--extra-fields allow --skip-root-model);; \
+			catalogs/*) \
+				out="$(PYTHON_PKG)/$$pkg/__init__.py"; extra=(--extra-fields allow); \
+				if [[ -f "$${schema%.json}.imports" ]]; then \
+					dir="$${pkg%/*}"; \
+					extra+=(--external-ref-mapping "common.json=ccluster.$${dir//\//.}.common" \
+						--additional-imports "$$(<"$${schema%.json}.imports")"); \
+				fi;; \
 		esac; \
 		echo "$$schema -> $$out"; \
 		"$(UV)" tool run --from "datamodel-code-generator==$(DATAMODEL_CODEGEN_VERSION)" \
@@ -933,10 +940,12 @@ python-generate: manifests uv ## Regenerate python/ from the CRDs and the catalo
 			--allow-population-by-field-name --use-title-as-name \
 			--use-schema-description --use-field-description --use-default \
 			--collapse-root-models --reuse-model --use-double-quotes --disable-timestamp \
-			$$extra \
+			"$${extra[@]}" \
 			--formatters black isort --custom-file-header-path hack/boilerplate.py.txt \
 			|| exit 1; \
-		case "$$pkg" in catalogs/*) printf '\n\n# CHART is the chart directory, relative to the root of the catalog repository.\nCHART = "%s"\n' "$$pkg" >> "$$out";; esac; \
+		if [[ "$$out" == */__init__.py ]]; then \
+			printf '\n\n# CHART is the chart directory, relative to the root of the catalog repository.\nCHART = "%s"\n' "$$pkg" >> "$$out"; \
+		fi; \
 	done
 
 .PHONY: python-test

@@ -7,144 +7,15 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from ccluster.catalogs.deployments.common import (
+    ConfigFile,
+    ImagePullSecret,
+    ResourceRequirements,
+    Resources,
+    SecretKeyRef,
+    VolumeMount,
+)
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class ConfigFile(BaseModel):
-    """
-    ConfigFile is one file rendered into a ConfigMap and mounted into the container at
-    MountPath/Filename. All three fields are required.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    filename: str
-    """
-    Filename is the file's name and the ConfigMap key: 1-253 characters of
-    [a-zA-Z0-9._-], not "." or "..", and not starting with "..".
-    """
-    mount_path: Annotated[str, Field(alias="mountPath")]
-    """
-    MountPath is the absolute directory the file is mounted into. It may not be
-    "/", contain ".." segments, or lie under /proc, /sys or /dev.
-    """
-    content: str
-    """
-    Content is the file's content, at most ConfigFileContentMaxBytes of UTF-8.
-    """
-
-
-class ImagePullSecret(BaseModel):
-    """
-    ImagePullSecret is a registry credential the chart turns into a dockerconfigjson
-    Secret. All three fields are required.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    server: str
-    """
-    Server is the registry host, as it appears in the image URL.
-    """
-    username: str
-    """
-    Username is the registry user.
-    """
-    password: str
-    """
-    Password is the registry password or token.
-    """
-
-
-class Resources(BaseModel):
-    """
-    Resources are one side of a container's resource requirements. CPU and memory are
-    Kubernetes quantities ("500m", "2", "4Gi"); accelerators are an extended resource.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    cpu: str
-    """
-    CPU is the CPU quantity. Required.
-    """
-    memory: str
-    """
-    Memory is the memory quantity. Required.
-    """
-    accelerator_key: Annotated[str | None, Field(alias="acceleratorKey")] = None
-    """
-    AcceleratorKey is the extended resource name of the accelerator. The chart
-    ships nvidia.com/gpu.
-    """
-    accelerator_count: Annotated[int | None, Field(alias="acceleratorCount")] = None
-    """
-    AcceleratorCount is the number of accelerators. Unset or zero requests none;
-    Kubernetes requires limits and requests of an extended resource to agree.
-    """
-
-
-class SecretKeyRef(BaseModel):
-    """
-    SecretKeyRef selects one key of a Secret in the release namespace. Both fields are
-    required.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    secret_name: Annotated[str, Field(alias="secretName")]
-    """
-    SecretName is the Secret's name.
-    """
-    key: str
-    """
-    Key is the key in the Secret's data.
-    """
-
-
-class VolumeMount(BaseModel):
-    """
-    VolumeMount mounts an existing PersistentVolumeClaim into the container. The chart
-    does not own the claim; catalogs/resources/persistent_volume creates one.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    name: str
-    """
-    Name is the claim's name in the release namespace. Required.
-    """
-    mount_path: Annotated[str, Field(alias="mountPath")]
-    """
-    MountPath is the absolute directory it is mounted at. Required.
-    """
-    read_only: Annotated[bool | None, Field(alias="readOnly")] = None
-    """
-    ReadOnly mounts it read-only in this container. The chart ships false.
-    """
-
-
-class ResourceRequirements(BaseModel):
-    """
-    ResourceRequirements are a container's limits and requests, both required.
-    """
-
-    model_config = ConfigDict(
-        extra="allow",
-        populate_by_name=True,
-    )
-    limits: Resources
-    requests: Resources
 
 
 class Values(BaseModel):
