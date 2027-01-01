@@ -23,6 +23,7 @@ import (
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	externaldnsv1alpha1 "github.com/NVIDIA/ccluster/internal/api/externaldns/v1alpha1"
+	"github.com/NVIDIA/ccluster/internal/controller/boundedlist"
 )
 
 // wildcardTTLSeconds is the TTL of the wildcard records, in seconds, short so that
@@ -79,9 +80,13 @@ func (r *CCLInfraPlaneReconciler) reconcileDNS(
 		return condition(metav1.ConditionUnknown, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonDNSEndpointError, err.Error()), err
 	}
 
+	// Each message lists the first records and invalid LoadBalancers, then how many more
+	// (boundedlist.Join), so it stays within the 32768 characters a condition allows: a
+	// longer one would fail the whole status write. The DNSEndpoint holds every record,
+	// and status.clusterConfig every LoadBalancer.
 	endpoints, invalid := wildcardEndpoints(r.domainOf(infraPlane), clusterConfig)
 	invalidMessage := "no record for LoadBalancers whose name cannot be a DNS label or whose " +
-		"address is not valid: " + strings.Join(invalid, "; ")
+		"address is not valid: " + boundedlist.Join(invalid, "; ")
 	if len(endpoints) == 0 {
 		// No requeue: the address arrives through the watch on the CCLClusterConfig.
 		if err := r.deleteDNSEndpoint(ctx, infraPlane); err != nil {
@@ -123,7 +128,7 @@ func (r *CCLInfraPlaneReconciler) reconcileDNS(
 			"operation", op)
 	}
 
-	records := describeRecords(endpoints)
+	records := boundedlist.Join(describeRecords(endpoints), ", ")
 	switch {
 	case dnsEndpoint.Status.ObservedGeneration < dnsEndpoint.Generation:
 		// No requeue: external-dns writing the DNSEndpoint's status is an event.
@@ -205,14 +210,14 @@ func wildcardEndpoint(
 	return endpoint
 }
 
-// describeRecords lists records as "<name> <type> <target>", separated by commas.
-func describeRecords(endpoints []externaldnsv1alpha1.Endpoint) string {
+// describeRecords describes each record as "<name> <type> <target>".
+func describeRecords(endpoints []externaldnsv1alpha1.Endpoint) []string {
 	records := make([]string, 0, len(endpoints))
 	for _, endpoint := range endpoints {
 		records = append(records, fmt.Sprintf("%s %s %s",
 			endpoint.DNSName, endpoint.RecordType, strings.Join(endpoint.Targets, ",")))
 	}
-	return strings.Join(records, ", ")
+	return records
 }
 
 // applyDNSEndpoint creates or updates infraPlane's DNSEndpoint in DNSEndpointNamespace,

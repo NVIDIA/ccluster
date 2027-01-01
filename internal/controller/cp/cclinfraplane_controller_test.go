@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -39,6 +40,7 @@ import (
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
 	argocdv1alpha1 "github.com/NVIDIA/ccluster/internal/api/argocd/v1alpha1"
 	externaldnsv1alpha1 "github.com/NVIDIA/ccluster/internal/api/externaldns/v1alpha1"
+	"github.com/NVIDIA/ccluster/internal/controller/boundedlist"
 	"github.com/NVIDIA/ccluster/internal/remote"
 )
 
@@ -1505,6 +1507,26 @@ var _ = Describe("CCLInfraPlane Controller", func() {
 				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonInvalidLoadBalancer)
 				condition := apimeta.FindStatusCondition(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLInfraPlaneConditionDNSReady)
 				Expect(condition.Message).To(ContainSubstring(`"Bad_Name"`))
+			})
+
+			It("should keep the status writable however many LoadBalancers are invalid", func() {
+				settle()
+
+				// Label values that are not DNS labels: the CRD accepts them, and each adds an
+				// IsDNS1123Label error of about 250 characters to DNSReady. Listed in full, 150
+				// of them would pass the 32768 characters a condition message may hold, and the
+				// API server would reject the whole status write.
+				lbs := make([]cclusternvidiacomv1alpha1.LoadBalancerStatus, 150)
+				for i := range lbs {
+					lbs[i] = cclusternvidiacomv1alpha1.LoadBalancerStatus{Name: fmt.Sprintf("My_LB_%03d", i), IP: "192.0.2.60"}
+				}
+				infraPlane := reportLoadBalancers(lbs...)
+
+				expectDNSReady(infraPlane, metav1.ConditionFalse, cclusternvidiacomv1alpha1.CCLInfraPlaneReasonInvalidLoadBalancer)
+				condition := apimeta.FindStatusCondition(infraPlane.Status.Conditions, cclusternvidiacomv1alpha1.CCLInfraPlaneConditionDNSReady)
+				Expect(condition.Message).To(HavePrefix("no record for LoadBalancers whose name cannot be a DNS label"))
+				Expect(condition.Message).To(HaveSuffix(fmt.Sprintf("; and %d more", len(lbs)-boundedlist.Limit)))
+				Expect(infraPlane.Status.ClusterConfig.LoadBalancers).To(HaveLen(len(lbs)))
 			})
 
 			It("should report a LoadBalancer whose address is not valid, copying it unchanged", func() {

@@ -351,7 +351,10 @@ checked: an IP is published in canonical form, an IPv4-mapped IPv6 one as IPv4, 
 with a zone is refused, as is a hostname that is not a lowercase DNS name or is an IP.
 Such a LoadBalancer gets no record and is reported in `DNSReady`; the rest are
 published. The copy in `status.clusterConfig` keeps the address unchanged, so the report
-stays while the plane cannot be reached.
+stays while the plane cannot be reached. `DNSReady` lists the first ten such LoadBalancers,
+and the first ten records, then how many more there are, so its message stays within the
+32768 characters a condition allows however many the plane reports; the `DNSEndpoint`
+holds every record, and `status.clusterConfig` every LoadBalancer.
 
 - **Which zone.** external-dns picks it, not the operator and not the API: of the public
   zones it manages, the most specific one the record's name falls under. One zone for the
@@ -521,7 +524,7 @@ LoadBalancers (below):
 
 | Condition | Meaning |
 | --- | --- |
-| `Verified` | `True/ComponentsVerified` when every cluster_base component passes; `False/ComponentsNotVerified` with a message naming each failing chart and why it failed; `False/LoadBalancerConflict` when they all pass but two LoadBalancer Services carry the same `ccluster.nvidia.com/loadbalancer` value. Conflicts are appended to the message either way. |
+| `Verified` | `True/ComponentsVerified` when every cluster_base component passes; `False/ComponentsNotVerified` with a message naming each failing chart and why it failed; `False/LoadBalancerConflict` when they all pass but two LoadBalancer Services carry the same `ccluster.nvidia.com/loadbalancer` value. Conflicts are appended to the message either way: the first ten, each with its first ten Services, then how many more, so the message stays within the 32768 characters a condition allows. |
 
 A Verifier's error is not a reconcile error: it is the answer, reported rather than retried. The
 operator writes nothing but this status, and its ClusterRole grants nothing but the

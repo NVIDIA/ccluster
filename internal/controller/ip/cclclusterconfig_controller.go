@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
+	"github.com/NVIDIA/ccluster/internal/controller/boundedlist"
 	verifierregistry "github.com/NVIDIA/ccluster/internal/registry/verifier_registry"
 )
 
@@ -134,8 +135,9 @@ func (r *CCLClusterConfigReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	verified := verifiedCondition(total, failing, conflicts)
 	previous := apimeta.FindStatusCondition(config.Status.Conditions, cclusternvidiacomv1alpha1.CCLClusterConfigConditionVerified)
 	if previous == nil || previous.Status != verified.Status || previous.Message != verified.Message {
+		// Every conflict and every Service in it, which the condition message bounds.
 		log.Info("Verified cluster_base components", "verified", total-len(failing),
-			"total", total, "failing", describe(failing), "conflicts", conflicts)
+			"total", total, "failing", describe(failing), "conflicts", describeConflicts(conflicts, strings.Join))
 	}
 
 	if err := r.setStatus(ctx, &config, verified, loadBalancers); err != nil {
@@ -261,8 +263,11 @@ func (r *CCLClusterConfigReconciler) verify(
 var errStillRunning = errors.New("still running since an earlier pass")
 
 // verifiedCondition turns the verification outcome, and any LoadBalancer label values
-// claimed by more than one Service, into the Verified condition.
-func verifiedCondition(total int, failing []failure, conflicts []string) metav1.Condition {
+// claimed by more than one Service, into the Verified condition. It lists the first
+// conflicts, and the first Services in each, then how many more (boundedlist.Join), so
+// the message stays within the 32768 characters a condition allows: a longer one would
+// fail the whole status write.
+func verifiedCondition(total int, failing []failure, conflicts []loadBalancerConflict) metav1.Condition {
 	condition := metav1.Condition{Type: cclusternvidiacomv1alpha1.CCLClusterConfigConditionVerified, Status: metav1.ConditionFalse}
 	switch {
 	case len(failing) > 0:
@@ -278,7 +283,8 @@ func verifiedCondition(total int, failing []failure, conflicts []string) metav1.
 		condition.Message = fmt.Sprintf("All %d cluster_base components are installed and configured", total)
 	}
 	if len(conflicts) > 0 {
-		condition.Message += "; conflicting LoadBalancers: " + strings.Join(conflicts, "; ")
+		condition.Message += "; conflicting LoadBalancers: " +
+			boundedlist.Join(describeConflicts(conflicts, boundedlist.Join), "; ")
 	}
 	return condition
 }
@@ -293,9 +299,26 @@ func describe(failing []failure) []string {
 	return described
 }
 
+// loadBalancerConflict is a LabelLoadBalancer value that more than one LoadBalancer
+// Service carries, and those Services as namespace/name, sorted.
+type loadBalancerConflict struct {
+	name     string
+	services []string
+}
+
+// describeConflicts renders each conflict as `"<value>" is on <services>`, with join
+// joining the Services: strings.Join for the log, boundedlist.Join for the message.
+func describeConflicts(conflicts []loadBalancerConflict, join func([]string, string) string) []string {
+	described := make([]string, len(conflicts))
+	for i, c := range conflicts {
+		described[i] = fmt.Sprintf("%q is on %s", c.name, join(c.services, ", "))
+	}
+	return described
+}
+
 // observeLoadBalancers returns the address of every Service of type LoadBalancer labelled
-// LabelLoadBalancer, one per label value and sorted by it, and describes each value more
-// than one such Service carries.
+// LabelLoadBalancer, one per label value and sorted by it, and each value more than one
+// such Service carries.
 //
 // A chart opts a LoadBalancer in by labelling its Service, with a value of its choosing
 // that the operator only reports: the catalog's ingress_nginx chart uses "ingress". The
@@ -307,7 +330,7 @@ func describe(failing []failure) []string {
 // returned, so the pass is retried rather than reporting no LoadBalancers.
 func (r *CCLClusterConfigReconciler) observeLoadBalancers(
 	ctx context.Context,
-) ([]cclusternvidiacomv1alpha1.LoadBalancerStatus, []string, error) {
+) ([]cclusternvidiacomv1alpha1.LoadBalancerStatus, []loadBalancerConflict, error) {
 	var services corev1.ServiceList
 	if err := r.List(ctx, &services, client.HasLabels{cclusternvidiacomv1alpha1.LabelLoadBalancer}); err != nil {
 		return nil, nil, fmt.Errorf("listing LoadBalancer Services: %w", err)
@@ -323,7 +346,7 @@ func (r *CCLClusterConfigReconciler) observeLoadBalancers(
 	// A cached list has no order of its own; sorting keeps the status and the Verified
 	// message unchanged from one pass to the next.
 	var loadBalancers []cclusternvidiacomv1alpha1.LoadBalancerStatus
-	var conflicts []string
+	var conflicts []loadBalancerConflict
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		claimants := byName[name]
 		if len(claimants) > 1 {
@@ -332,7 +355,7 @@ func (r *CCLClusterConfigReconciler) observeLoadBalancers(
 				services[i] = types.NamespacedName{Namespace: service.Namespace, Name: service.Name}.String()
 			}
 			slices.Sort(services)
-			conflicts = append(conflicts, fmt.Sprintf("%q is on %s", name, strings.Join(services, ", ")))
+			conflicts = append(conflicts, loadBalancerConflict{name: name, services: services})
 			continue
 		}
 		loadBalancers = append(loadBalancers, loadBalancerStatus(name, claimants[0].Status.LoadBalancer.Ingress))

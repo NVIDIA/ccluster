@@ -8,6 +8,7 @@ package ip
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cclusternvidiacomv1alpha1 "github.com/NVIDIA/ccluster/api/ccluster/v1alpha1"
+	"github.com/NVIDIA/ccluster/internal/controller/boundedlist"
 	verifierregistry "github.com/NVIDIA/ccluster/internal/registry/verifier_registry"
 )
 
@@ -487,6 +489,21 @@ var _ = Describe("CCLClusterConfig Controller's LoadBalancers", func() {
 		Expect(condition.Message).To(ContainSubstring("catalogs/cluster_base/a (not ready)"))
 		Expect(condition.Message).To(HaveSuffix(
 			`conflicting LoadBalancers: "ingress" is on default/ingress-a, default/ingress-b`))
+	})
+
+	It("lists the first Services of a conflict, then how many more", func() {
+		for i := range boundedlist.Limit + 2 {
+			service(fmt.Sprintf("ingress-%02d", i), corev1.ServiceTypeLoadBalancer, ingressLabels)
+		}
+		reconcileOnce()
+
+		// Read back from the API server: the status write went through.
+		condition := verified()
+		Expect(condition.Reason).To(Equal(cclusternvidiacomv1alpha1.CCLClusterConfigReasonLoadBalancerConflict))
+		Expect(condition.Message).To(HaveSuffix(`conflicting LoadBalancers: "ingress" is on ` +
+			"default/ingress-00, default/ingress-01, default/ingress-02, default/ingress-03, " +
+			"default/ingress-04, default/ingress-05, default/ingress-06, default/ingress-07, " +
+			"default/ingress-08, default/ingress-09, and 2 more"))
 	})
 
 	It("passes on events only for Services carrying the label, to the singleton", func() {
